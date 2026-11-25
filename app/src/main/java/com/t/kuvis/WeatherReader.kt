@@ -100,7 +100,8 @@ object WeatherReader {
     }
 
     /** 마지막으로 읽은 위젯 글자 (달을 꾹 누르면 보여 줌) */
-    var lastTexts: List<String> = emptyList(); private set
+    var lastTexts: List<String> = emptyList()
+        private set
 
     private fun texts(): List<String> {
         val v = view ?: return emptyList()
