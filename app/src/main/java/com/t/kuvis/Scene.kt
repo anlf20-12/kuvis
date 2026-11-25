@@ -324,6 +324,16 @@ class ScenePage(private val home: HomeActivity, private val bg: SceneBackground)
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         if (h.startsWith("app")) home.pickSceneApp(h.removePrefix("app").toInt())
         if (h == "house") home.pickSceneExtra("house", "집")
+        if (h == "sky") {
+            // 달을 꾹 누르면: 날씨 앱 위젯에서 읽은 글자와 고른 그림 보여 주기 (확인용)
+            val c = WeatherReader.condition()
+            val t = WeatherReader.lastTexts.joinToString(" · ").ifBlank { "(날씨 앱 위젯 글자를 못 읽음 — 인터넷 날씨 사용 중)" }
+            android.app.AlertDialog.Builder(home, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("날씨 앱에서 읽은 글자")
+                .setMessage("$t\n\n→ 지금 그림: " + when (bg.key) { "clear" -> "맑음"; "cloudy" -> "흐림"; "rain" -> "비"; "snow" -> "눈"; else -> "밤" } +
+                    (if (c == null) " (인터넷 날씨 기준)" else ""))
+                .setPositiveButton("확인", null).show()
+        }
     }
 
     /** 누른 대상이 살짝 커지는 느낌 (부드러운 빛 번짐) */

@@ -99,24 +99,44 @@ object WeatherReader {
         holder.addView(v, 0, FrameLayout.LayoutParams(home.dp(320), home.dp(180)))
     }
 
-    /** 위젯에서 읽은 날씨 글자 → 그림 이름 (rain/snow/cloudy/clear), 못 읽으면 null */
-    fun condition(): String? {
-        val v = view ?: return null
-        val texts = mutableListOf<String>()
+    /** 마지막으로 읽은 위젯 글자 (달을 꾹 누르면 보여 줌) */
+    var lastTexts: List<String> = emptyList(); private set
+
+    private fun texts(): List<String> {
+        val v = view ?: return emptyList()
+        val out = mutableListOf<String>()
         fun walk(x: View) {
-            if (x is TextView) x.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { texts.add(it) }
+            if (x is TextView && x.visibility == View.VISIBLE) x.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
             if (x is ViewGroup) for (i in 0 until x.childCount) walk(x.getChildAt(i))
         }
         walk(v)
-        for (t in texts) {
-            val s = t.replace(" ", "")
-            when {
-                s.contains("눈") && !s.contains("눈금") -> return "snow"
-                s.contains("비") || s.contains("소나기") || s.contains("빗") || s.contains("뇌우") -> return "rain"
-                s.contains("흐림") || s.contains("흐리") || s.contains("구름많") || s.contains("안개") || s.contains("황사") || s.contains("박무") || s.contains("연무") -> return "cloudy"
-                s.contains("맑") || s.contains("구름조금") || s.contains("화창") -> return "clear"
-            }
-        }
+        return out
+    }
+
+    private fun map(s: String): String? = when {
+        s.contains("눈") && !s.contains("눈금") -> "snow"
+        s.contains("비") || s.contains("소나기") || s.contains("빗") || s.contains("뇌우") || s.contains("천둥") -> "rain"
+        s.contains("흐림") || s.contains("흐리") || s.contains("구름많") || s.contains("안개") || s.contains("황사") || s.contains("박무") || s.contains("연무") -> "cloudy"
+        s.contains("맑") || s.contains("구름조금") || s.contains("화창") -> "clear"
+        else -> null
+    }
+
+    /** '앞으로의 예보'처럼 보이는 글자 (시간·확률·내일 등)는 지금 날씨가 아님 */
+    private fun looksLikeForecast(s: String) =
+        Regex("[0-9]|시|후|예정|예상|확률|%|소식|내일|모레|오전|오후|밤|낮|주간|이번|다음|최고|최저|체감").containsMatchIn(s)
+
+    /**
+     * 위젯에서 읽은 지금 날씨 → 그림 이름 (rain/snow/cloudy/clear), 못 읽으면 null.
+     * 1) "화창"·"흐림"처럼 날씨 낱말만 있는 짧은 글자를 먼저 (지금 날씨 칸)
+     * 2) 없으면 예보처럼 보이지 않는 글자에서 찾음
+     * (전에는 위젯의 '몇 시간 뒤 비' 같은 예보 글자를 먼저 잡아서 화창한데 비 그림이 나옴)
+     */
+    fun condition(): String? {
+        val all = texts()
+        lastTexts = all
+        val compact = all.map { it.replace(" ", "") }
+        compact.firstOrNull { it.length <= 6 && !looksLikeForecast(it) && map(it) != null }?.let { return map(it) }
+        compact.firstOrNull { !looksLikeForecast(it) && map(it) != null }?.let { return map(it) }
         return null
     }
 }
