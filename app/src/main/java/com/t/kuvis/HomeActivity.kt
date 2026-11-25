@@ -228,6 +228,7 @@ class HomeActivity : Activity() {
     override fun onResume() {
         super.onResume()
         onTop = true
+        if (goHomeOnResume) { goHomeOnResume = false; pager.postDelayed({ slideHome() }, 120) }
         refreshAll()
         Updater.checkQuietly(this)
         Hotword.sync(this)
@@ -291,13 +292,22 @@ class HomeActivity : Activity() {
         val wasTop = onTop
         if (drawer.visibility == View.VISIBLE) { if (wasTop) closeDrawer() else hideDrawerNow() }
         if (!wasTop) {
-            // 다른 앱에서 돌아올 때는 화면이 안 보이는 중이라 미끄러지는 이동이 멈출 수 있음 → 바로 옮김
-            pager.setCurrentItem(SCENE, false)
+            // 다른 앱에서 돌아올 때: 화면이 안 보이는 중에 미끄러지기 시작하면 멈출 수 있으니,
+            // 홈 화면이 실제로 보인 뒤(onResume) 미끄러지게 넘김
+            goHomeOnResume = true
         } else {
             // 홈에서 쓸어 올린 손가락 움직임과 겹치지 않게 한 박자 뒤에
-            pager.post { pager.setCurrentItem(SCENE, true) }
-            pager.postDelayed({ if (pager.currentItem != SCENE) pager.setCurrentItem(SCENE, false) }, 450)
+            slideHome()
         }
+    }
+
+    private var goHomeOnResume = false
+
+    /** 다누 그림 장으로 미끄러지듯 넘기고, 0.6초 뒤에도 못 갔으면 확실히 옮김 */
+    private fun slideHome() {
+        if (pager.currentItem == SCENE) return
+        pager.post { pager.setCurrentItem(SCENE, true) }
+        pager.postDelayed({ if (pager.currentItem != SCENE) pager.setCurrentItem(SCENE, false) }, 600)
     }
 
     @Deprecated("Deprecated in Java")
