@@ -227,6 +227,7 @@ class HomeActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        onTop = true
         refreshAll()
         Updater.checkQuietly(this)
         Hotword.sync(this)
@@ -269,6 +270,7 @@ class HomeActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        onTop = false
         main.removeCallbacks(sceneTick)
         endDrag(cancel = true)
         endDrawerDrag()
@@ -276,10 +278,26 @@ class HomeActivity : Activity() {
     }
 
     /** 홈 버튼을 다시 누르면 가운데로 */
+    /** 화면에 떠 있는 중인지 (다른 앱에서 돌아오는 홈 버튼과 구분) */
+    private var onTop = false
+
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
+        // 홈 버튼(아래에서 위로 쓸기): 어느 장에 있든, 무엇을 하던 중이든 다누 그림 장으로
         endResize()
-        if (drawer.visibility == View.VISIBLE) closeDrawer() else pager.setCurrentItem(SCENE, true)
+        endDrag(cancel = true)
+        endDrawerDrag()
+        if (openFolder != null) closeFolder()
+        val wasTop = onTop
+        if (drawer.visibility == View.VISIBLE) { if (wasTop) closeDrawer() else hideDrawerNow() }
+        if (!wasTop) {
+            // 다른 앱에서 돌아올 때는 화면이 안 보이는 중이라 미끄러지는 이동이 멈출 수 있음 → 바로 옮김
+            pager.setCurrentItem(SCENE, false)
+        } else {
+            // 홈에서 쓸어 올린 손가락 움직임과 겹치지 않게 한 박자 뒤에
+            pager.post { pager.setCurrentItem(SCENE, true) }
+            pager.postDelayed({ if (pager.currentItem != SCENE) pager.setCurrentItem(SCENE, false) }, 450)
+        }
     }
 
     @Deprecated("Deprecated in Java")
