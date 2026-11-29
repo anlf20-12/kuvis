@@ -81,9 +81,72 @@ class CalendarPage(home: HomeActivity) : Page(home) {
     }
 
     // 차분한 색 (T가 고른 ②번)
-    private val HOLIDAY_COLOR = Color.rgb(64, 128, 86)
-    private val REPEAT_COLOR = Color.rgb(70, 104, 150)
-    private val ONCE_COLOR = Color.rgb(156, 104, 80)
+    // 일정 색 3가지 — 기본은 차분한 색(T가 고른 ②번), T가 직접 바꿔 저장할 수 있음
+    private val CAT_KEYS = listOf("calColorHoliday", "calColorRepeat", "calColorOnce")
+    private val CAT_NAMES = listOf("공휴일", "반복 일정", "한 번 일정")
+    private val CAT_DEFAULTS = intArrayOf(Color.rgb(64, 128, 86), Color.rgb(70, 104, 150), Color.rgb(156, 104, 80))
+    private fun catColor(i: Int) = Prefs(home).p.getInt(CAT_KEYS[i], CAT_DEFAULTS[i])
+    private val HOLIDAY_COLOR get() = catColor(0)
+    private val REPEAT_COLOR get() = catColor(1)
+    private val ONCE_COLOR get() = catColor(2)
+    /** 고를 수 있는 차분한 색들 */
+    private val PALETTE = intArrayOf(
+        Color.rgb(64, 128, 86), Color.rgb(70, 104, 150), Color.rgb(156, 104, 80), Color.rgb(120, 96, 160),
+        Color.rgb(168, 84, 96), Color.rgb(176, 132, 60), Color.rgb(60, 130, 130), Color.rgb(96, 110, 128),
+        Color.rgb(140, 90, 130), Color.rgb(100, 136, 70), Color.rgb(184, 108, 72), Color.rgb(80, 80, 96)
+    )
+
+    private fun colorMenu() {
+        AlertDialog.Builder(home, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("어떤 일정의 색을 바꿀까요?")
+            .setItems(CAT_NAMES.indices.map { i -> dot(catColor(i), CAT_NAMES[i]) }.toTypedArray()) { _, i -> pickColor(i) }
+            .setNeutralButton("처음 색으로") { _, _ -> val e = Prefs(home).p.edit(); CAT_KEYS.forEach { e.remove(it) }; e.apply(); refresh() }
+            .setNegativeButton("닫기", null).show()
+    }
+
+    private fun pickColor(cat: Int) {
+        AlertDialog.Builder(home, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("${CAT_NAMES[cat]} 색")
+            .setItems(PALETTE.mapIndexed { i, c -> dot(c, "색 ${i + 1}" + if (c == catColor(cat)) "  ✓" else "") }.toTypedArray()) { _, i ->
+                Prefs(home).p.edit().putInt(CAT_KEYS[cat], PALETTE[i]).apply(); refresh()
+            }
+            .setNegativeButton("취소", null).show()
+    }
+
+    private fun dot(color: Int, label: String): CharSequence {
+        val sp = android.text.SpannableString("■■  $label")
+        sp.setSpan(android.text.style.ForegroundColorSpan(color), 0, 2, 0)
+        return sp
+    }
+
+    /** '년 월' 꾹 누르기: 색 바꾸기 / 숨긴 일정 */
+    private fun headMenu() {
+        AlertDialog.Builder(home, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setItems(arrayOf("일정 색 바꾸기", "숨긴 일정 보기")) { _, i -> if (i == 0) colorMenu() else showHidden() }
+            .show()
+    }
+
+    /** 휴대폰 캘린더 계정들을 바로 동기화 (구글 등). 몇 초 뒤 다시 그림 */
+    private fun syncNow() {
+        try {
+            val seen = HashSet<String>()
+            home.contentResolver.query(CalendarContract.Calendars.CONTENT_URI,
+                arrayOf(CalendarContract.Calendars.ACCOUNT_NAME, CalendarContract.Calendars.ACCOUNT_TYPE), null, null, null)?.use { c ->
+                while (c.moveToNext()) {
+                    val name = c.getString(0) ?: continue; val type = c.getString(1) ?: continue
+                    if (type == CalendarContract.ACCOUNT_TYPE_LOCAL || !seen.add("$type/$name")) continue
+                    val b = android.os.Bundle().apply {
+                        putBoolean(android.content.ContentResolver.SYNC_EXTRAS_MANUAL, true)
+                        putBoolean(android.content.ContentResolver.SYNC_EXTRAS_EXPEDITED, true)
+                    }
+                    try { android.content.ContentResolver.requestSync(android.accounts.Account(name, type), CalendarContract.AUTHORITY, b) } catch (_: Exception) {}
+                }
+            }
+        } catch (_: Exception) {}
+        android.os.Handler(android.os.Looper.getMainLooper()).apply {
+            postDelayed({ refresh() }, 3000); postDelayed({ refresh() }, 9000)
+        }
+    }
     private var ym: YearMonth = YearMonth.now()
     private var selected: LocalDate = LocalDate.now()
     private var events: List<Ev> = emptyList()
@@ -97,13 +160,18 @@ class CalendarPage(home: HomeActivity) : Page(home) {
         val head = LinearLayout(home).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         head.addView(iconBtn("‹") { ym = ym.minusMonths(1); refresh() })
         head.addView(home.txt("${ym.year}년 ${ym.monthValue}월", 20f, C.text, bold = true).apply {
-            setOnLongClickListener { showHidden(); true }
+            setOnLongClickListener { headMenu(); true }
         })
         head.addView(iconBtn("›") { ym = ym.plusMonths(1); refresh() })
         head.addView(View(home), LinearLayout.LayoutParams(0, 1, 1f))
         head.addView(home.txt("오늘", 15f, C.text).apply {
             setPadding(home.dp(10), home.dp(6), home.dp(10), home.dp(6))
-            setOnClickListener { ym = YearMonth.now(); selected = LocalDate.now(); refresh() }
+            // 오늘로 가면서 캘린더도 새로 받아 옴
+            setOnClickListener {
+                ym = YearMonth.now(); selected = LocalDate.now(); refresh()
+                android.widget.Toast.makeText(home, "동기화 중…", android.widget.Toast.LENGTH_SHORT).show()
+                syncNow()
+            }
         })
         head.addView(iconBtn("+") { addEvent() })
         c.addView(head)
@@ -178,19 +246,31 @@ class CalendarPage(home: HomeActivity) : Page(home) {
             val b = if (it.endDate.isAfter(d6)) 6 else (it.endDate.toEpochDay() - d0.toEpochDay()).toInt()
             Seg(it, a, b)
         }.sortedWith(compareBy<Seg> { -(it.to - it.from) }.thenBy { it.from }.thenBy { !it.e.allDay }.thenBy { it.e.begin })
+        // 이름이 길면 두 줄 막대(높이 30dp), 아니면 한 줄(17dp). 칸 높이 안에 들어가는 만큼만 줄을 쌓음
+        val cellW = (home.resources.displayMetrics.widthPixels - home.dp(28)) / 7f
+        val tp = android.graphics.Paint().apply { textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 11.5f, home.resources.displayMetrics) }
+        fun twoLine(sg: Seg) = tp.measureText(sg.e.title) > cellW * (sg.to - sg.from + 1) - home.dp(7)
+        val H1 = 17; val H2 = 30; val GAP = 2; val BUDGET = 57
+        // 1) 먼저 모든 일정을 한 줄로 배정(최대 3줄) — 일정이 빠지지 않는 게 우선
         val maxLanes = 3
         val lanes = mutableListOf<MutableList<Seg>>()
         val hidden = IntArray(7)
         for (sg in segs) {
-            val lane = lanes.indexOfFirst { l -> l.none { it.from <= sg.to && sg.from <= it.to } }
+            val lane = lanes.firstOrNull { l -> l.none { it.from <= sg.to && sg.from <= it.to } }
             when {
-                lane >= 0 -> lanes[lane].add(sg)
+                lane != null -> lane.add(sg)
                 lanes.size < maxLanes -> lanes.add(mutableListOf(sg))
                 else -> for (c in sg.from..sg.to) hidden[c]++
             }
         }
+        // 2) 남는 공간이 있으면, 이름이 긴 일정이 있는 줄부터 두 줄로 키움
+        val laneH = MutableList(lanes.size) { H1 }
+        for (k in lanes.indices) {
+            if (lanes[k].any { twoLine(it) } && laneH.sumOf { it + GAP } - laneH[k] + H2 <= BUDGET) laneH[k] = H2
+        }
         val bars = LinearLayout(home).apply { orientation = LinearLayout.VERTICAL; setPadding(0, home.dp(28), 0, 0) }
-        for (l in lanes) {
+        for ((li, l) in lanes.withIndex()) {
+            val lh = laneH[li]
             val row = LinearLayout(home).apply { orientation = LinearLayout.HORIZONTAL }
             var col = 0
             for (sg in l.sortedBy { it.from }) {
@@ -200,16 +280,17 @@ class CalendarPage(home: HomeActivity) : Page(home) {
                 row.addView(TextView(home).apply {
                     text = sg.e.title; textSize = 11.5f; setTextColor(Color.WHITE)
                     includeFontPadding = false
-                    maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                    maxLines = if (lh >= H2) 2 else 1; ellipsize = TextUtils.TruncateAt.END
+                    setLineSpacing(0f, 0.95f)
                     setPadding(home.dp(3), 0, home.dp(2), 0)
                     // 여러 날 이어지는 일정은 이름을 막대 가운데에
-                    if (sg.to > sg.from) gravity = Gravity.CENTER
+                    gravity = if (sg.to > sg.from) Gravity.CENTER else Gravity.CENTER_VERTICAL
                     background = android.graphics.drawable.GradientDrawable().apply {
                         setColor(sg.e.color)
                         cornerRadii = floatArrayOf(if (contL) 0f else r, if (contL) 0f else r, if (contR) 0f else r, if (contR) 0f else r,
                             if (contR) 0f else r, if (contR) 0f else r, if (contL) 0f else r, if (contL) 0f else r)
                     }
-                }, LinearLayout.LayoutParams(0, home.dp(17), (sg.to - sg.from + 1).toFloat()).apply {
+                }, LinearLayout.LayoutParams(0, home.dp(lh), (sg.to - sg.from + 1).toFloat()).apply {
                     leftMargin = if (contL) 0 else home.dp(1); rightMargin = if (contR) 0 else home.dp(1)
                 })
                 col = sg.to + 1
