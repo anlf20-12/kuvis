@@ -29,6 +29,7 @@ jobs:
       - run: |
           cp app/build/outputs/apk/release/app-release.apk kuvis.apk
           cp notify/build/outputs/apk/release/notify-release.apk kuvis-notify-helper.apk
+          cp toy/build/outputs/apk/release/toy-release.apk danu-toy.apk
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
@@ -43,4 +44,12 @@ jobs:
           name: 쿠비스 알림 도우미
           body: 쿠비스 알림 읽기·답장 도우미 앱. 컴퓨터로 한 번만 설치.
           files: kuvis-notify-helper.apk
+          make_latest: false
+      # 다누 놀이 (아기 장난감 앱, 따로 설치)
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: danu-toy
+          name: 다누 놀이
+          body: 다누 그림 속 친구들을 누르면 웃는 장난감 앱. 이 APK를 받아 설치.
+          files: danu-toy.apk
           make_latest: false

@@ -6,3 +6,4 @@ dependencyResolutionManagement {
 rootProject.name = "Kuvis"
 include(":app")
 include(":notify")
+include(":toy")
