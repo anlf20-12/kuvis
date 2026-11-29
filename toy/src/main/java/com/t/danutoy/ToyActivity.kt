@@ -115,6 +115,8 @@ class ToyView(ctx: Context) : FrameLayout(ctx) {
     private val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
     private val maskMatrix = Matrix()
     private val plays = LinkedHashMap<String, Play>()
+    /** 스티커 (있으면 그림 위에 얹음): sticker/<id>.png 평소, sticker/<id>_smile.png 웃는 얼굴 */
+    private val stickers = HashMap<String, Pair<Bitmap, Bitmap?>>()
 
     private val sounds: SoundPool = SoundPool.Builder().setMaxStreams(6).setAudioAttributes(
         AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
@@ -132,6 +134,9 @@ class ToyView(ctx: Context) : FrameLayout(ctx) {
 
     fun release() { sounds.release() }
 
+    private fun loadPng(path: String): Bitmap? =
+        try { context.assets.open(path).use { BitmapFactory.decodeStream(it) } } catch (_: Exception) { null }
+
     private fun load(name: String): Bitmap? =
         try { context.assets.open("scene/$name.webp").use { BitmapFactory.decodeStream(it) } } catch (_: Exception) { null }
 
@@ -145,6 +150,10 @@ class ToyView(ctx: Context) : FrameLayout(ctx) {
         base = load(k)
         smileAll = load("all_$k")
         smileDanu = load("smile_$k")
+        if (stickers.isEmpty()) FRIENDS.forEach { f ->
+            val a = loadPng("sticker/${f.id}.png") ?: return@forEach
+            stickers[f.id] = a to loadPng("sticker/${f.id}_smile.png")
+        }
         plays.clear()
         layoutImage(); invalidate()
     }
@@ -170,14 +179,38 @@ class ToyView(ctx: Context) : FrameLayout(ctx) {
         paint.alpha = 255
         c.drawBitmap(b, null, dst, paint)
         val now = SystemClock.uptimeMillis()
+        // 스티커 친구는 늘 그려 둠 (누르면 웃는 스티커로)
+        for (f in FRIENDS) {
+            if (f.night != null && f.night != night) continue
+            val st = stickers[f.id] ?: continue
+            val p = plays[f.id]
+            drawSticker(c, f, st, p?.let { (now - it.start).toFloat() })
+        }
         val done = ArrayList<String>()
         for ((id, p) in plays) {
             val t = (now - p.start).toFloat()
             if (t >= TOTAL) { done.add(id); continue }
-            drawFriend(c, p.friend, t)
+            if (!stickers.containsKey(id)) drawFriend(c, p.friend, t)
         }
         done.forEach { plays.remove(it) }
         if (plays.isNotEmpty()) postInvalidateOnAnimation()
+    }
+
+    /** 스티커: 자리 안에 비율 그대로 맞추고 발 기준. 누르면 웃는 스티커로 바뀌고 통통 튐 */
+    private fun drawSticker(c: Canvas, f: Friend, st: Pair<Bitmap, Bitmap?>, t: Float?) {
+        val smiling = t != null && t < HOLD_END && st.second != null
+        val bmp = if (smiling) st.second!! else st.first
+        val m = mapRect(f.rect)
+        val fit = minOf(m.width() * 1.1f / bmp.width, m.height() * 1.1f / bmp.height)
+        val w = bmp.width * fit; val h = bmp.height * fit
+        val r = RectF(m.centerX() - w / 2, m.bottom - h, m.centerX() + w / 2, m.bottom)
+        val k = if (t != null && t < BOUNCE * 1.4f) sin(PI.toFloat() * t / (BOUNCE * 1.4f)) else 0f
+        c.save()
+        c.translate(0f, -h * 0.12f * k)
+        c.scale(1f + 0.08f * k, 1f + 0.08f * k, r.centerX(), r.bottom)
+        paint.alpha = 255
+        c.drawBitmap(bmp, null, r, paint)
+        c.restore()
     }
 
     /** 그 친구 자리만 웃는 그림으로 바꾸고(둥글게 번지게), 콩 튀듯 살짝 커졌다 돌아옴 */
