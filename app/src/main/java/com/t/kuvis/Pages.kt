@@ -80,58 +80,7 @@ class CalendarPage(home: HomeActivity) : Page(home) {
         }
     }
 
-    // 차분한 색 (T가 고른 ②번)
-    // 일정 색 3가지 — 기본은 차분한 색(T가 고른 ②번), T가 직접 바꿔 저장할 수 있음
-    // T가 일정마다 넣는 색 3가지(색 1·2·3). 색은 '년 월' 꾹 누르기로 바꿀 수 있음. 색 안 넣은 일정은 회색
-    private val CAT_KEYS = listOf("calColor1", "calColor2", "calColor3")
-    private val CAT_NAMES = listOf("색 1", "색 2", "색 3")
-    private val NO_COLOR = Color.rgb(110, 112, 118)
-    private val CAT_DEFAULTS = intArrayOf(Color.rgb(64, 128, 86), Color.rgb(70, 104, 150), Color.rgb(156, 104, 80))
-    private fun catColor(i: Int) = Prefs(home).p.getInt(CAT_KEYS[i], CAT_DEFAULTS[i])
-    /** 일정 이름(띄어쓰기 뺌) → 색 번호(0~2). 같은 이름 일정은 모두 같은 색 */
-    private fun colorOf(): Map<String, Int> = (Prefs(home).p.getStringSet("calColorOf", emptySet()) ?: emptySet())
-        .mapNotNull { val t = it.split('\t', limit = 2); if (t.size == 2) t[1] to (t[0].toIntOrNull() ?: return@mapNotNull null) else null }.toMap()
-    private fun setColorOf(title: String, idx: Int?) {
-        val key = title.replace(" ", "")
-        val m = colorOf().toMutableMap(); if (idx == null) m.remove(key) else m[key] = idx
-        Prefs(home).p.edit().putStringSet("calColorOf", m.map { "${it.value}\t${it.key}" }.toHashSet()).apply()
-    }
-    /** 고를 수 있는 차분한 색들 */
-    private val PALETTE = intArrayOf(
-        Color.rgb(64, 128, 86), Color.rgb(70, 104, 150), Color.rgb(156, 104, 80), Color.rgb(120, 96, 160),
-        Color.rgb(168, 84, 96), Color.rgb(176, 132, 60), Color.rgb(60, 130, 130), Color.rgb(96, 110, 128),
-        Color.rgb(140, 90, 130), Color.rgb(100, 136, 70), Color.rgb(184, 108, 72), Color.rgb(80, 80, 96)
-    )
-
-    private fun colorMenu() {
-        AlertDialog.Builder(home, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("어떤 색을 바꿀까요?")
-            .setItems(CAT_NAMES.indices.map { i -> dot(catColor(i), CAT_NAMES[i]) }.toTypedArray()) { _, i -> pickColor(i) }
-            .setNeutralButton("처음 색으로") { _, _ -> val e = Prefs(home).p.edit(); CAT_KEYS.forEach { e.remove(it) }; e.apply(); refresh() }
-            .setNegativeButton("닫기", null).show()
-    }
-
-    private fun pickColor(cat: Int) {
-        AlertDialog.Builder(home, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("${CAT_NAMES[cat]} 색")
-            .setItems(PALETTE.mapIndexed { i, c -> dot(c, "색 ${i + 1}" + if (c == catColor(cat)) "  ✓" else "") }.toTypedArray()) { _, i ->
-                Prefs(home).p.edit().putInt(CAT_KEYS[cat], PALETTE[i]).apply(); refresh()
-            }
-            .setNegativeButton("취소", null).show()
-    }
-
-    private fun dot(color: Int, label: String): CharSequence {
-        val sp = android.text.SpannableString("■■  $label")
-        sp.setSpan(android.text.style.ForegroundColorSpan(color), 0, 2, 0)
-        return sp
-    }
-
-    /** '년 월' 꾹 누르기: 색 바꾸기 / 숨긴 일정 */
-    private fun headMenu() {
-        AlertDialog.Builder(home, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setItems(arrayOf("색 1·2·3 바꾸기", "숨긴 일정 보기")) { _, i -> if (i == 0) colorMenu() else showHidden() }
-            .show()
-    }
+    // 일정 색은 구글 캘린더(휴대폰 캘린더)에 정해진 색을 그대로 씀 — T가 교회·공동체·개인 캘린더/색을 거기서 고름
 
     /** 휴대폰 캘린더 계정들을 바로 동기화 (구글 등). 몇 초 뒤 다시 그림 */
     private fun syncNow() {
@@ -167,7 +116,7 @@ class CalendarPage(home: HomeActivity) : Page(home) {
         val head = LinearLayout(home).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         head.addView(iconBtn("‹") { ym = ym.minusMonths(1); refresh() })
         head.addView(home.txt("${ym.year}년 ${ym.monthValue}월", 20f, C.text, bold = true).apply {
-            setOnLongClickListener { headMenu(); true }
+            setOnLongClickListener { showHidden(); true }
         })
         head.addView(iconBtn("›") { ym = ym.plusMonths(1); refresh() })
         head.addView(View(home), LinearLayout.LayoutParams(0, 1, 1f))
@@ -225,8 +174,8 @@ class CalendarPage(home: HomeActivity) : Page(home) {
                 setOnClickListener {
                     home.safeStart(Intent(Intent.ACTION_VIEW, ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, e.id)))
                 }
-                // 꾹 누르면 색 넣기 / 숨기기 (공휴일처럼 캘린더 앱에서 못 지우는 것도)
-                setOnLongClickListener { eventMenu(e); true }
+                // 꾹 누르면 쿠비스 달력에서 숨기기 (공휴일처럼 캘린더 앱에서 못 지우는 것도)
+                setOnLongClickListener { askHide(e); true }
             }
             row.addView(View(home).apply { background = rounded(e.color, home.dpf(2f)) },
                 LinearLayout.LayoutParams(home.dp(4), MATCH).apply { rightMargin = home.dp(10) })
@@ -370,29 +319,13 @@ class CalendarPage(home: HomeActivity) : Page(home) {
         // 삼성 '공휴일'과 구글 '대한민국의 휴일'처럼 같은 날 같은 이름은 하나만
         val hiddenTitles = hiddenTitles()
         val uniq = out.filter { it.title.replace(" ", "") !in hiddenTitles }.distinctBy { Triple(it.title.replace(" ", ""), it.startDate, if (it.allDay) -1L else it.begin) }
-        // 색은 T가 일정마다 넣은 색(같은 이름 모두), 안 넣었으면 회색
-        val picked = colorOf()
-        return uniq.map { ev -> ev.copy(color = picked[ev.title.replace(" ", "")]?.let { catColor(it) } ?: NO_COLOR) }
+        // 색은 구글 캘린더에 정해진 색 그대로 (일정 색 → 없으면 그 캘린더 색)
+        return uniq
     }
 
     /** 쿠비스 달력에서만 숨긴 일정 이름 (휴대폰 캘린더에는 그대로 있음) */
     private fun hiddenTitles(): Set<String> = Prefs(home).p.getStringSet("calHidden", emptySet()) ?: emptySet()
     private fun setHiddenTitles(s: Set<String>) = Prefs(home).p.edit().putStringSet("calHidden", HashSet(s)).apply()
-
-    /** 일정 꾹 누르기: 색 1·2·3 넣기, 색 빼기, 숨기기 — 같은 이름 일정 모두에 */
-    private fun eventMenu(e: Ev) {
-        val items = CAT_NAMES.indices.map { dot(catColor(it), CAT_NAMES[it]) } + listOf<CharSequence>(dot(NO_COLOR, "색 빼기"), "숨기기")
-        AlertDialog.Builder(home, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("'${e.title}'")
-            .setItems(items.toTypedArray()) { _, i ->
-                when (i) {
-                    in 0..2 -> { setColorOf(e.title, i); refresh() }
-                    3 -> { setColorOf(e.title, null); refresh() }
-                    else -> askHide(e)
-                }
-            }
-            .setNegativeButton("닫기", null).show()
-    }
 
     private fun askHide(e: Ev) {
         AlertDialog.Builder(home, android.R.style.Theme_DeviceDefault_Dialog_Alert)
