@@ -122,12 +122,7 @@ class CalendarPage(home: HomeActivity) : Page(home) {
         head.addView(View(home), LinearLayout.LayoutParams(0, 1, 1f))
         head.addView(home.txt("오늘", 15f, C.text).apply {
             setPadding(home.dp(10), home.dp(6), home.dp(10), home.dp(6))
-            // 오늘로 가면서 캘린더도 새로 받아 옴
-            setOnClickListener {
-                ym = YearMonth.now(); selected = LocalDate.now(); refresh()
-                android.widget.Toast.makeText(home, "동기화 중…", android.widget.Toast.LENGTH_SHORT).show()
-                syncNow()
-            }
+            setOnClickListener { ym = YearMonth.now(); selected = LocalDate.now(); refresh() }
         })
         head.addView(iconBtn("+") { addEvent() })
         c.addView(head)
@@ -160,7 +155,18 @@ class CalendarPage(home: HomeActivity) : Page(home) {
         val list = card()
         body.addView(list, lp())
         val f = DateTimeFormatter.ofPattern("M월 d일 EEEE", Locale.KOREAN)
-        list.addView(home.txt(selected.format(f), 16f, C.text, bold = true))
+        // 날짜 줄 오른쪽에 작은 '동기화' 버튼 (T: 오늘 버튼과 따로)
+        val dayHead = LinearLayout(home).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        dayHead.addView(home.txt(selected.format(f), 16f, C.text, bold = true), LinearLayout.LayoutParams(0, WRAP, 1f))
+        dayHead.addView(home.txt("⟳ 동기화", 12.5f, C.dim).apply {
+            setPadding(home.dp(10), home.dp(4), home.dp(10), home.dp(4))
+            background = rounded(Color.argb(40, 255, 255, 255), home.dpf(10f))
+            setOnClickListener {
+                android.widget.Toast.makeText(home, "동기화 중…", android.widget.Toast.LENGTH_SHORT).show()
+                syncNow()
+            }
+        })
+        list.addView(dayHead)
         val dayEvents = events.filter { !selected.isBefore(it.startDate) && !selected.isAfter(it.endDate) }
             .sortedWith(compareBy<Ev> { !it.allDay }.thenBy { it.begin })
         val tf = DateTimeFormatter.ofPattern("a h:mm", Locale.KOREAN)
@@ -234,13 +240,15 @@ class CalendarPage(home: HomeActivity) : Page(home) {
             val row = LinearLayout(home).apply { orientation = LinearLayout.HORIZONTAL }
             var col = 0
             for (sg in l.sortedBy { it.from }) {
+                // 줄이 두 줄 높이여도, 이 일정 이름이 한 줄에 들어가면 막대는 한 줄 높이 그대로
+                val barH = if (lh >= H2 && twoLine(sg)) H2 else H1
                 if (sg.from > col) row.addView(View(home), LinearLayout.LayoutParams(0, 1, (sg.from - col).toFloat()))
                 val contL = sg.e.startDate.isBefore(d0); val contR = sg.e.endDate.isAfter(d6)
                 val r = home.dpf(3f)
                 row.addView(TextView(home).apply {
                     text = sg.e.title; textSize = 11.5f; setTextColor(Color.WHITE)
                     includeFontPadding = false
-                    maxLines = if (lh >= H2) 2 else 1; ellipsize = TextUtils.TruncateAt.END
+                    maxLines = if (barH >= H2) 2 else 1; ellipsize = TextUtils.TruncateAt.END
                     setLineSpacing(0f, 0.95f)
                     setPadding(home.dp(3), 0, home.dp(2), 0)
                     // 여러 날 이어지는 일정은 이름을 막대 가운데에
@@ -250,7 +258,7 @@ class CalendarPage(home: HomeActivity) : Page(home) {
                         cornerRadii = floatArrayOf(if (contL) 0f else r, if (contL) 0f else r, if (contR) 0f else r, if (contR) 0f else r,
                             if (contR) 0f else r, if (contR) 0f else r, if (contL) 0f else r, if (contL) 0f else r)
                     }
-                }, LinearLayout.LayoutParams(0, lh, (sg.to - sg.from + 1).toFloat()).apply {
+                }, LinearLayout.LayoutParams(0, barH, (sg.to - sg.from + 1).toFloat()).apply {
                     leftMargin = if (contL) 0 else home.dp(1); rightMargin = if (contR) 0 else home.dp(1)
                 })
                 col = sg.to + 1
