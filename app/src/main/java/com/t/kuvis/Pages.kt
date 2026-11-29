@@ -206,7 +206,11 @@ class CalendarPage(home: HomeActivity) : Page(home) {
         val cellW = (home.resources.displayMetrics.widthPixels - home.dp(28)) / 7f
         val tp = android.graphics.Paint().apply { textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 11.5f, home.resources.displayMetrics) }
         fun twoLine(sg: Seg) = tp.measureText(sg.e.title) > cellW * (sg.to - sg.from + 1) - home.dp(7)
-        val H1 = 17; val H2 = 30; val GAP = 2; val BUDGET = 57
+        // 높이는 실제 글자 크기(휴대폰 글꼴 크기 설정 포함)로 잼 — 두 줄 글자가 잘리지 않게 (단위: px)
+        val fs = tp.fontSpacing
+        val H1 = maxOf(home.dp(17), kotlin.math.ceil(fs).toInt() + home.dp(2))
+        val H2 = kotlin.math.ceil(fs * 1.95f).toInt() + home.dp(3)
+        val GAP = home.dp(2); val BUDGET = home.dp(58)
         // 1) 먼저 모든 일정을 한 줄로 배정(최대 3줄) — 일정이 빠지지 않는 게 우선
         val maxLanes = 3
         val lanes = mutableListOf<MutableList<Seg>>()
@@ -246,7 +250,7 @@ class CalendarPage(home: HomeActivity) : Page(home) {
                         cornerRadii = floatArrayOf(if (contL) 0f else r, if (contL) 0f else r, if (contR) 0f else r, if (contR) 0f else r,
                             if (contR) 0f else r, if (contR) 0f else r, if (contL) 0f else r, if (contL) 0f else r)
                     }
-                }, LinearLayout.LayoutParams(0, home.dp(lh), (sg.to - sg.from + 1).toFloat()).apply {
+                }, LinearLayout.LayoutParams(0, lh, (sg.to - sg.from + 1).toFloat()).apply {
                     leftMargin = if (contL) 0 else home.dp(1); rightMargin = if (contR) 0 else home.dp(1)
                 })
                 col = sg.to + 1
