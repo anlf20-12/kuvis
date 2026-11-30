@@ -91,7 +91,7 @@ private class Friend(
 )
 
 /** 배경: 1 사파리, 2 바닷가, 3 농장, 4 다누 그림(낮/밤, null), 5 공룡. 번호는 0부터 */
-private val SCENE_BG = listOf<String?>("safari", "beach", "farm", null) // 공룡("dino")은 그림 받으면 5번으로
+private val SCENE_BG = listOf<String?>("safari", "beach", "farm", null, "dino")
 /** 다누 그림(낮/밤) 배경 번호 */
 private const val DANU = 3
 
@@ -128,6 +128,17 @@ private val FRIENDS = listOf(
     Friend("bunny_white", RectF(370f, 728f, 459f, 875f), listOf("♥", "✿"), PINK, 1.4f, scene = DANU),
     Friend("moon", RectF(255f, 80f, 355f, 175f), listOf("✦", "★", "✧"), GOLD, 0.7f, night = true, scene = DANU),
     Friend("cloud", RectF(245f, 20f, 420f, 215f), listOf("✦", "☁"), SKY, 0.9f, night = false, scene = DANU),
+    // 5번 공룡 마을 (붙어 있는 친구)
+    Friend("ptero", RectF(40f, 90f, 190f, 190f), listOf("✦", "♪"), PINK, 1f, scene = 4, resident = true),
+    Friend("brachio", RectF(170f, 560f, 330f, 700f), listOf("♥", "✿"), SKY, 1f, scene = 4, resident = true),
+    Friend("trex", RectF(20f, 660f, 160f, 800f), listOf("★", "♥"), GOLD, 1f, scene = 4, resident = true),
+    Friend("trike", RectF(270f, 700f, 430f, 810f), listOf("♥", "✦"), SKY, 1f, scene = 4, resident = true),
+    Friend("stego", RectF(110f, 800f, 300f, 900f), listOf("✿", "♪"), GOLD, 1f, scene = 4, resident = true),
+    // 5번 숨은 공룡
+    Friend("hatchling", RectF(25f, 505f, 200f, 640f), listOf("♥", "✦"), SKY, 1f, scene = 4, hidden = true),
+    Friend("ankylo", RectF(280f, 470f, 459f, 625f), listOf("★", "♥"), PINK, 1f, scene = 4, hidden = true),
+    Friend("pachy", RectF(0f, 340f, 120f, 500f), listOf("♪", "✦"), GOLD, 1f, scene = 4, hidden = true),
+    Friend("raptor", RectF(340f, 820f, 459f, 960f), listOf("★", "♪"), GOLD, 1f, scene = 4, hidden = true),
     // 4번 다누 그림 숨은 친구
     Friend("kitten", RectF(330f, 515f, 459f, 610f), listOf("♥", "✦"), PINK, 1.35f, hidden = true, scene = DANU),
     Friend("squirrel", RectF(0f, 0f, 190f, 230f), listOf("✦", "♪"), GOLD, 1.5f, hidden = true, scene = DANU),
@@ -206,12 +217,21 @@ class ToyView(ctx: Context) : FrameLayout(ctx) {
     private var musicOn = context.getSharedPreferences("toy", Context.MODE_PRIVATE).getBoolean("music", true)
     private var resumed = false
     private var musicBtn: TextView? = null
+    private var tts: android.speech.tts.TextToSpeech? = null
+    private var ttsReady = false
 
     init {
         setWillNotDraw(false)
         clipChildren = false
         try { pop = sounds.load(ctx.assets.openFd("scene/pop.wav"), 1) } catch (_: Exception) {}
         try { tok = sounds.load(ctx.assets.openFd("scene/tok.wav"), 1) } catch (_: Exception) {}
+        tts = android.speech.tts.TextToSpeech(ctx) { st ->
+            if (st == android.speech.tts.TextToSpeech.SUCCESS) {
+                val r = tts?.setLanguage(java.util.Locale.KOREAN) ?: -1
+                ttsReady = r >= 0
+                tts?.setPitch(1.7f); tts?.setSpeechRate(1.05f)
+            }
+        }
         SOUND.values.toSet().forEach { n ->
             try { sfx[n] = sounds.load(ctx.assets.openFd("sfx/$n.wav"), 1) } catch (_: Exception) {}
         }
@@ -279,7 +299,29 @@ class ToyView(ctx: Context) : FrameLayout(ctx) {
         animate().alpha(1f).setDuration(220).start()
     }
 
-    fun release() { sounds.release(); music?.release(); music = null }
+    fun release() { sounds.release(); music?.release(); music = null; tts?.shutdown(); tts = null }
+
+    /** 다누 얼굴: "까꿍!" 소리(휴대폰 한국어 음성) + 큰 까꿍 글자 */
+    private fun peekaboo(x: Float, y: Float) {
+        if (ttsReady) tts?.speak("까꿍!", android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "peek")
+        else sfx["sparkle"]?.let { play(it, 0.9f, 1f) }
+        val d = resources.displayMetrics.density
+        val t = TextView(context).apply {
+            text = "까꿍!"; textSize = 34f; setTextColor(Color.rgb(255, 112, 150))
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setShadowLayer(8f * d, 0f, 0f, Color.WHITE); alpha = 0f
+        }
+        addView(t, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        t.post {
+            t.x = (x - t.width / 2f).coerceIn(0f, (width - t.width).toFloat())
+            t.y = y - t.height - 30f * d
+            t.scaleX = 0.3f; t.scaleY = 0.3f
+            t.animate().alpha(1f).scaleX(1.15f).scaleY(1.15f).setDuration(220).withEndAction {
+                t.animate().setStartDelay(650).alpha(0f).translationYBy(-30f * d).setDuration(450)
+                    .withEndAction { removeView(t) }.start()
+            }.start()
+        }
+    }
 
     fun onResumed() { resumed = true; updateMusic() }
     fun onPaused() { resumed = false; music?.pause() }
@@ -490,8 +532,10 @@ class ToyView(ctx: Context) : FrameLayout(ctx) {
         val p = plays[f.id]
         if (p != null) p.start = SystemClock.uptimeMillis() - FADE_IN.toLong() else plays[f.id] = Play(f, SystemClock.uptimeMillis())
         performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-        val snd = sfx[SOUND[f.id]]
-        if (snd != null) play(snd, 0.9f, 1f) else play(pop, 0.8f, f.pitch)
+        if (f.id == "danu") peekaboo(x, y) else {
+            val snd = sfx[SOUND[f.id]]
+            if (snd != null) play(snd, 0.9f, 1f) else play(pop, 0.8f, f.pitch)
+        }
         val m = mapRect(f.rect)
         burst(m.centerX(), m.centerY(), f.marks, f.colors, 8, maxOf(m.width(), m.height()) / resources.displayMetrics.density * 0.9f)
         invalidate()
