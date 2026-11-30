@@ -77,7 +77,17 @@ class ToyActivity : Activity() {
  * 누를 수 있는 친구. 자리는 그림(459×1024) 기준.
  * night: true=밤 그림에서만, false=낮 그림에서만, null=둘 다
  */
-private class Friend(val id: String, val rect: RectF, val marks: List<String>, val colors: IntArray, val pitch: Float, val night: Boolean? = null)
+private class Friend(
+    val id: String, val rect: RectF, val marks: List<String>, val colors: IntArray, val pitch: Float,
+    val night: Boolean? = null,
+    /** 몇 번째 배경 (0, 1, 2) */
+    val scene: Int = 0,
+    /** true: 스티커가 늘 배경 위에 붙어 있고 누르면 웃는 얼굴로 바뀜 / false: 그림 속 친구, 누르면 웃는 스티커가 튀어나옴 */
+    val resident: Boolean = false,
+)
+
+/** 배경: 0번은 낮/밤 다누 그림, 나머지는 scene/<name>.webp 한 장 */
+private val SCENE_BG = listOf<String?>(null, "beach", "farm")
 
 private val PINK = intArrayOf(Color.rgb(244, 143, 177), Color.rgb(240, 98, 146), Color.rgb(255, 171, 190), Color.rgb(239, 83, 80))
 private val GOLD = intArrayOf(Color.rgb(255, 236, 140), Color.rgb(255, 213, 79), Color.rgb(255, 248, 200))
@@ -95,12 +105,28 @@ private val FRIENDS = listOf(
     Friend("moon", RectF(255f, 80f, 355f, 175f), listOf("✦", "★", "✧"), GOLD, 0.7f, night = true),
     Friend("cloud", RectF(245f, 20f, 420f, 215f), listOf("✦", "☁"), SKY, 0.9f, night = false),
     Friend("house", RectF(285f, 262f, 425f, 368f), listOf("✧", "♥"), GOLD, 1.05f),
+    // 2번 바닷가 (스티커가 늘 붙어 있음)
+    Friend("gull", RectF(40f, 250f, 170f, 370f), listOf("♪", "✦"), SKY, 1.5f, scene = 1, resident = true),
+    Friend("whale", RectF(230f, 420f, 430f, 545f), listOf("✦", "♥"), SKY, 0.6f, scene = 1, resident = true),
+    Friend("fish", RectF(40f, 455f, 170f, 545f), listOf("♪", "✿"), GOLD, 1.7f, scene = 1, resident = true),
+    Friend("crab", RectF(20f, 680f, 180f, 790f), listOf("♪", "♥"), PINK, 1.3f, scene = 1, resident = true),
+    Friend("turtle", RectF(200f, 770f, 380f, 890f), listOf("♥", "✿"), SPRING, 0.85f, scene = 1, resident = true),
+    // 3번 농장
+    Friend("cloud_farm", RectF(260f, 60f, 420f, 185f), listOf("✦", "☁"), SKY, 0.9f, scene = 2, resident = true),
+    Friend("calf", RectF(25f, 470f, 175f, 630f), listOf("♪", "♥"), SPRING, 0.7f, scene = 2, resident = true),
+    Friend("piglet", RectF(195f, 600f, 315f, 715f), listOf("♥", "✿"), PINK, 1.2f, scene = 2, resident = true),
+    Friend("lamb", RectF(35f, 690f, 175f, 815f), listOf("♥", "✿"), PINK, 1.05f, scene = 2, resident = true),
+    Friend("hen", RectF(310f, 720f, 415f, 835f), listOf("♪", "♫"), GOLD, 1.45f, scene = 2, resident = true),
+    Friend("chick", RectF(185f, 790f, 275f, 895f), listOf("♪", "♥"), GOLD, 1.8f, scene = 2, resident = true),
 )
 
 private class Play(val friend: Friend, var start: Long)
 
 class ToyView(ctx: Context) : FrameLayout(ctx) {
     private var night = false
+    private var sceneIdx = 0
+    private var loadedKey = ""
+    private val buttons = ArrayList<TextView>()
     private var base: Bitmap? = null
     /** 다 같이 웃는 그림 (제미나이로 만든 것, 있으면) */
     private var smileAll: Bitmap? = null
@@ -130,6 +156,52 @@ class ToyView(ctx: Context) : FrameLayout(ctx) {
         try { pop = sounds.load(ctx.assets.openFd("scene/pop.wav"), 1) } catch (_: Exception) {}
         try { tok = sounds.load(ctx.assets.openFd("scene/tok.wav"), 1) } catch (_: Exception) {}
         refreshScene()
+        addButtons()
+    }
+
+    /** 아래쪽 1·2·3 동그라미 버튼 */
+    private fun addButtons() {
+        val d = resources.displayMetrics.density
+        val row = android.widget.LinearLayout(context).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
+        for (i in SCENE_BG.indices) {
+            val b = TextView(context).apply {
+                text = "${i + 1}"; gravity = android.view.Gravity.CENTER
+                textSize = 20f; setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setOnClickListener { setScene(i) }
+            }
+            row.addView(b, android.widget.LinearLayout.LayoutParams((52 * d).toInt(), (52 * d).toInt()).apply {
+                leftMargin = (10 * d).toInt(); rightMargin = (10 * d).toInt()
+            })
+            buttons.add(b)
+        }
+        addView(row, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+            gravity = android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL
+            bottomMargin = (28 * d).toInt()
+        })
+        styleButtons()
+    }
+
+    private fun styleButtons() {
+        buttons.forEachIndexed { i, b ->
+            val on = i == sceneIdx
+            b.background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(if (on) Color.argb(235, 255, 255, 255) else Color.argb(110, 255, 255, 255))
+                setStroke((2 * resources.displayMetrics.density).toInt(), Color.argb(220, 255, 255, 255))
+            }
+            b.setTextColor(if (on) Color.rgb(255, 138, 101) else Color.WHITE)
+            b.setShadowLayer(if (on) 0f else 4f, 0f, 0f, Color.argb(120, 0, 0, 0))
+        }
+    }
+
+    private fun setScene(i: Int) {
+        if (i == sceneIdx) return
+        sceneIdx = i
+        play(tok, 0.6f, 1.2f)
+        styleButtons()
+        refreshScene()
+        alpha = 0.4f
+        animate().alpha(1f).setDuration(220).start()
     }
 
     fun release() { sounds.release() }
@@ -143,13 +215,13 @@ class ToyView(ctx: Context) : FrameLayout(ctx) {
     /** 시간에 맞춰 낮/밤 그림 (아침 6시~저녁 6시는 낮) */
     fun refreshScene() {
         val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        val n = h < 6 || h >= 18
-        if (n == night && base != null) return
-        night = n
-        val k = if (n) "night" else "clear"
+        night = h < 6 || h >= 18
+        val k = SCENE_BG[sceneIdx] ?: if (night) "night" else "clear"
+        if (k == loadedKey && base != null) return
+        loadedKey = k
         base = load(k)
-        smileAll = load("all_$k")
-        smileDanu = load("smile_$k")
+        smileAll = if (sceneIdx == 0) load("all_$k") else null
+        smileDanu = if (sceneIdx == 0) load("smile_$k") else null
         if (stickers.isEmpty()) FRIENDS.forEach { f ->
             val a = loadPng("sticker/${f.id}.png") ?: return@forEach
             stickers[f.id] = a to loadPng("sticker/${f.id}_smile.png")
@@ -179,15 +251,40 @@ class ToyView(ctx: Context) : FrameLayout(ctx) {
         paint.alpha = 255
         c.drawBitmap(b, null, dst, paint)
         val now = SystemClock.uptimeMillis()
+        for (f in FRIENDS) {
+            if (!f.resident || f.scene != sceneIdx) continue
+            val st = stickers[f.id] ?: continue
+            drawResident(c, f, st, plays[f.id]?.let { (now - it.start).toFloat() })
+        }
         val done = ArrayList<String>()
         for ((id, p) in plays) {
             val t = (now - p.start).toFloat()
             if (t >= TOTAL) { done.add(id); continue }
             val st = stickers[id]
+            if (p.friend.resident) continue
             if (st != null) drawSticker(c, p.friend, st, t) else drawFriend(c, p.friend, t)
         }
         done.forEach { plays.remove(it) }
         if (plays.isNotEmpty()) postInvalidateOnAnimation()
+    }
+
+    /** 늘 붙어 있는 스티커: 자리 안에 비율 그대로(발 기준). 누르면 웃는 얼굴로 바뀌고 통통 튐 */
+    private fun drawResident(c: Canvas, f: Friend, st: Pair<Bitmap, Bitmap?>, t: Float?) {
+        val smiling = t != null && t < HOLD_END && st.second != null
+        val bmp = if (smiling) st.second!! else st.first
+        val m = mapRect(f.rect)
+        val fit = minOf(m.width() / bmp.width, m.height() / bmp.height)
+        val w = bmp.width * fit; val h = bmp.height * fit
+        val r = RectF(m.centerX() - w / 2, m.bottom - h, m.centerX() + w / 2, m.bottom)
+        val k = if (t != null && t < BOUNCE * 1.4f) sin(PI.toFloat() * t / (BOUNCE * 1.4f)) else 0f
+        val wig = if (t != null && t in BOUNCE..HOLD_END) 4f * sin(2f * PI.toFloat() * (t - BOUNCE) / 520f) * (1f - (t - BOUNCE) / (HOLD_END - BOUNCE)) else 0f
+        c.save()
+        c.translate(0f, -h * 0.15f * k)
+        c.rotate(wig, r.centerX(), r.bottom)
+        c.scale(1f + 0.12f * k, 1f + 0.12f * k, r.centerX(), r.bottom)
+        paint.alpha = 255
+        c.drawBitmap(bmp, null, r, paint)
+        c.restore()
     }
 
     /** 스티커: 누르면 그 친구의 웃는 스티커가 그 자리에서 뿅 튀어나와 흔들리다 쏙 들어감 */
@@ -267,7 +364,10 @@ class ToyView(ctx: Context) : FrameLayout(ctx) {
     private fun tap(x: Float, y: Float) {
         val ix = (x - left0) / scale
         val iy = (y - top0) / scale
-        val f = FRIENDS.firstOrNull { (it.night == null || it.night == night) && grow(it.rect).contains(ix, iy) }
+        // 붙어 있는 스티커는 위에 그려지니 먼저 잡고, 같은 종류끼리는 나중 것(위에 그려진 것) 먼저
+        val here = FRIENDS.filter { it.scene == sceneIdx && (it.night == null || it.night == night) }
+        val f = (here.filter { it.resident }.reversed() + here.filter { !it.resident })
+            .firstOrNull { grow(it.rect).contains(ix, iy) }
         if (f == null) {
             // 빈 곳: 꽃·반짝이 하나 뿅
             play(tok, 0.5f, 0.9f + Random.nextFloat() * 0.6f)
