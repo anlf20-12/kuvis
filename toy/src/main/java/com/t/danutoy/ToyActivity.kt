@@ -84,6 +84,8 @@ private class Friend(
     val scene: Int = 0,
     /** true: 스티커가 늘 배경 위에 붙어 있고 누르면 웃는 얼굴로 바뀜 / false: 그림 속 친구, 누르면 웃는 스티커가 튀어나옴 */
     val resident: Boolean = false,
+    /** true: 숨은 친구 — rect는 숨은 곳(바구니·모래성 등), 누르면 거기서 까꿍 튀어나옴 */
+    val hidden: Boolean = false,
 )
 
 /** 배경: 0번은 낮/밤 다누 그림, 나머지는 scene/<name>.webp 한 장 */
@@ -104,13 +106,23 @@ private val FRIENDS = listOf(
     Friend("bunny_white", RectF(370f, 728f, 459f, 875f), listOf("♥", "✿"), PINK, 1.4f),
     Friend("moon", RectF(255f, 80f, 355f, 175f), listOf("✦", "★", "✧"), GOLD, 0.7f, night = true),
     Friend("cloud", RectF(245f, 20f, 420f, 215f), listOf("✦", "☁"), SKY, 0.9f, night = false),
-    Friend("house", RectF(285f, 262f, 425f, 368f), listOf("✧", "♥"), GOLD, 1.05f),
+    // 1번 숨은 친구
+    Friend("kitten", RectF(330f, 515f, 459f, 610f), listOf("♥", "✦"), PINK, 1.35f, hidden = true),
+    Friend("squirrel", RectF(0f, 0f, 190f, 230f), listOf("✦", "♪"), GOLD, 1.5f, hidden = true),
+    Friend("butterfly", RectF(0f, 810f, 120f, 990f), listOf("✿", "✦"), SPRING, 1.7f, hidden = true),
+    Friend("hedgehog", RectF(330f, 375f, 459f, 445f), listOf("♥", "✿"), PINK, 1.25f, hidden = true),
+    Friend("owl", RectF(285f, 262f, 425f, 368f), listOf("★", "✧"), GOLD, 0.75f, hidden = true),
     // 2번 바닷가 (스티커가 늘 붙어 있음)
     Friend("gull", RectF(40f, 250f, 170f, 370f), listOf("♪", "✦"), SKY, 1.5f, scene = 1, resident = true),
     Friend("whale", RectF(230f, 420f, 430f, 545f), listOf("✦", "♥"), SKY, 0.6f, scene = 1, resident = true),
     Friend("fish", RectF(40f, 455f, 170f, 545f), listOf("♪", "✿"), GOLD, 1.7f, scene = 1, resident = true),
     Friend("crab", RectF(20f, 680f, 180f, 790f), listOf("♪", "♥"), PINK, 1.3f, scene = 1, resident = true),
     Friend("turtle", RectF(200f, 770f, 380f, 890f), listOf("♥", "✿"), SPRING, 0.85f, scene = 1, resident = true),
+    // 2번 숨은 친구
+    Friend("octopus", RectF(290f, 665f, 425f, 745f), listOf("♥", "✦"), PINK, 0.9f, scene = 1, hidden = true),
+    Friend("hermit", RectF(15f, 730f, 95f, 790f), listOf("♪", "✦"), GOLD, 1.6f, scene = 1, hidden = true),
+    Friend("dolphin", RectF(170f, 540f, 330f, 600f), listOf("✦", "♪"), SKY, 1.1f, scene = 1, hidden = true),
+    Friend("seahorse", RectF(382f, 768f, 445f, 822f), listOf("✦", "♥"), GOLD, 1.45f, scene = 1, hidden = true),
     // 3번 농장
     Friend("cloud_farm", RectF(260f, 60f, 420f, 185f), listOf("✦", "☁"), SKY, 0.9f, scene = 2, resident = true),
     Friend("calf", RectF(25f, 470f, 175f, 630f), listOf("♪", "♥"), SPRING, 0.7f, scene = 2, resident = true),
@@ -118,6 +130,12 @@ private val FRIENDS = listOf(
     Friend("lamb", RectF(35f, 690f, 175f, 815f), listOf("♥", "✿"), PINK, 1.05f, scene = 2, resident = true),
     Friend("hen", RectF(310f, 720f, 415f, 835f), listOf("♪", "♫"), GOLD, 1.45f, scene = 2, resident = true),
     Friend("chick", RectF(185f, 790f, 275f, 895f), listOf("♪", "♥"), GOLD, 1.8f, scene = 2, resident = true),
+    // 3번 숨은 친구
+    Friend("bunny_hay", RectF(330f, 600f, 455f, 695f), listOf("♥", "✿"), PINK, 1.3f, scene = 2, hidden = true),
+    Friend("mouse", RectF(355f, 455f, 420f, 512f), listOf("♪", "✦"), GOLD, 1.9f, scene = 2, hidden = true),
+    Friend("pony", RectF(300f, 300f, 385f, 372f), listOf("♪", "♥"), SPRING, 0.8f, scene = 2, hidden = true),
+    Friend("frog", RectF(0f, 880f, 120f, 1000f), listOf("♪", "✦"), SPRING, 1.2f, scene = 2, hidden = true),
+    Friend("sparrow", RectF(365f, 270f, 425f, 350f), listOf("♪", "♫"), SKY, 1.75f, scene = 2, hidden = true),
 )
 
 private class Play(val friend: Friend, var start: Long)
@@ -259,7 +277,7 @@ class ToyView(ctx: Context) : FrameLayout(ctx) {
         val done = ArrayList<String>()
         for ((id, p) in plays) {
             val t = (now - p.start).toFloat()
-            if (t >= TOTAL) { done.add(id); continue }
+            if (t >= (if (p.friend.hidden) HIDDEN_TOTAL else TOTAL)) { done.add(id); continue }
             val st = stickers[id]
             if (p.friend.resident) continue
             if (st != null) drawSticker(c, p.friend, st, t) else drawFriend(c, p.friend, t)
@@ -288,13 +306,17 @@ class ToyView(ctx: Context) : FrameLayout(ctx) {
     }
 
     /** 스티커: 누르면 그 친구의 웃는 스티커가 그 자리에서 뿅 튀어나와 흔들리다 쏙 들어감 */
-    private fun drawSticker(c: Canvas, f: Friend, st: Pair<Bitmap, Bitmap?>, t: Float) {
+    private fun drawSticker(c: Canvas, f: Friend, st: Pair<Bitmap, Bitmap?>, t0: Float) {
+        // 숨은 친구는 더 오래(약 2.5초) 나와 있음
+        val t = if (f.hidden) (if (t0 < POP + 160f) t0 else maxOf(POP + 160f, t0 - (HIDDEN_TOTAL - TOTAL))) else t0
         val bmp = st.second ?: st.first
         val m = mapRect(f.rect)
-        val target = maxOf(m.width(), m.height()) * 1.35f
+        val target = if (f.hidden) (maxOf(m.width(), m.height()) * 1.1f).coerceIn(110f * scale, 150f * scale) else maxOf(m.width(), m.height()) * 1.35f
         val fit = target / maxOf(bmp.width, bmp.height)
         val w = bmp.width * fit; val h = bmp.height * fit
-        val cx = m.centerX(); val cy = m.centerY() - h * 0.08f
+        // 숨은 친구는 숨은 곳 위로 쏙 올라옴 (화면 밖으로 안 나가게)
+        val cx = (m.centerX()).coerceIn(w / 2, width - w / 2)
+        val cy = (if (f.hidden) m.centerY() - h * 0.45f else m.centerY() - h * 0.08f).coerceIn(h / 2, height - h / 2)
         // 크기: 튀어나오며 살짝 넘쳤다가 제자리, 끝에 작아지며 사라짐
         val k = when {
             t < POP -> { val x = t / POP; (1f - (1f - x) * (1f - x)) * 1.15f }
@@ -421,5 +443,6 @@ class ToyView(ctx: Context) : FrameLayout(ctx) {
         const val TOTAL = 1900f
         const val BOUNCE = 420f
         const val POP = 220f
+        const val HIDDEN_TOTAL = 2600f
     }
 }
