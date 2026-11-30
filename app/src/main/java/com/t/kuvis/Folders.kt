@@ -81,11 +81,12 @@ object Folders {
             store.rawPut("topSeeded", "1")
             changed = true
         }
+        // 새로 깔린 앱(폴더 없는 앱)은 무조건 서랍에서 맨 마지막에 보이는 폴더로 (T 2026-11-30)
+        val lastFolder = orderBy(order, store.drawerOrder()) { "f:$it" }.lastOrNull() ?: order.last()
         for (a in apps) {
             val cur = saved[a.pkg]
             if (cur == null || (cur != TOP && cur !in order)) {
-                val g = guess(a.label, a.pkg, a.category)
-                saved[a.pkg] = if (g in order) g else order.last()
+                saved[a.pkg] = lastFolder
                 changed = true
             }
         }
