@@ -48,7 +48,9 @@ class ToyActivity : Activity() {
         hideBars()
     }
 
-    override fun onResume() { super.onResume(); toy.refreshScene(); hideBars() }
+    override fun onResume() { super.onResume(); toy.refreshScene(); toy.onResumed(); hideBars() }
+
+    override fun onPause() { toy.onPaused(); super.onPause() }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -88,8 +90,8 @@ private class Friend(
     val hidden: Boolean = false,
 )
 
-/** 배경: 1 사파리, 2 바닷가, 3 농장, 4 다누 그림(낮/밤, null). 번호는 0부터 */
-private val SCENE_BG = listOf<String?>("safari", "beach", "farm", null)
+/** 배경: 1 사파리, 2 바닷가, 3 농장, 4 다누 그림(낮/밤, null), 5 공룡. 번호는 0부터 */
+private val SCENE_BG = listOf<String?>("safari", "beach", "farm", null) // 공룡("dino")은 그림 받으면 5번으로
 /** 다누 그림(낮/밤) 배경 번호 */
 private const val DANU = 3
 
@@ -97,6 +99,24 @@ private val PINK = intArrayOf(Color.rgb(244, 143, 177), Color.rgb(240, 98, 146),
 private val GOLD = intArrayOf(Color.rgb(255, 236, 140), Color.rgb(255, 213, 79), Color.rgb(255, 248, 200))
 private val SKY = intArrayOf(Color.rgb(129, 212, 250), Color.rgb(179, 229, 252), Color.rgb(255, 255, 255))
 private val SPRING = intArrayOf(Color.rgb(255, 213, 79), Color.rgb(174, 213, 129), Color.rgb(244, 143, 177), Color.rgb(129, 212, 250))
+
+/** 친구별 소리 (assets/sfx/<이름>.wav, 전부 새로 합성한 소리) */
+private val SOUND = mapOf(
+    "danu" to "sparkle", "bunny_hug" to "boing", "dog" to "bark", "duck" to "quack", "bunny_brown" to "boing",
+    "bunny_white" to "boing", "moon" to "sparkle", "cloud" to "chime",
+    "kitten" to "meow", "squirrel" to "chitter", "butterfly" to "sparkle", "hedgehog" to "sniff", "owl" to "hoot",
+    "giraffe" to "slide", "zebra" to "neigh", "elephant" to "trumpet", "lion" to "roar", "monkey" to "monkey",
+    "hippo" to "grunt", "meerkat" to "squeak", "parrot" to "tweet", "tiger" to "roar_small",
+    "gull" to "gull", "whale" to "whale", "fish" to "bubbles", "crab" to "snap", "turtle" to "boop",
+    "octopus" to "bubbles", "hermit" to "clicks", "dolphin" to "tweet", "seahorse" to "bubbles",
+    "cloud_farm" to "chime", "calf" to "moo", "piglet" to "oink", "lamb" to "baa", "hen" to "cluck", "chick" to "peep",
+    "bunny_hay" to "boing", "mouse" to "squeak", "pony" to "neigh", "frog" to "ribbit", "sparrow" to "tweet",
+    "trex" to "dino_roar", "trike" to "stomp", "brachio" to "honk", "stego" to "dino_small", "ptero" to "screech",
+    "hatchling" to "crack", "ankylo" to "stomp", "pachy" to "boing", "raptor" to "dino_small",
+)
+
+/** 배경 음악 (assets/bgm/<이름>.ogg) — 다누 그림은 낮/밤 따로 */
+private fun bgmFor(scene: Int, night: Boolean) = SCENE_BG[scene] ?: if (night) "danu_night" else "danu_day"
 
 /** 먼저 쓴 친구가 먼저 잡힘 (겹치는 곳은 앞에 있는 친구 우선) */
 private val FRIENDS = listOf(
@@ -180,12 +200,21 @@ class ToyView(ctx: Context) : FrameLayout(ctx) {
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).build()
     private var pop = 0
     private var tok = 0
+    private val sfx = HashMap<String, Int>()
+    private var music: android.media.MediaPlayer? = null
+    private var musicName = ""
+    private var musicOn = context.getSharedPreferences("toy", Context.MODE_PRIVATE).getBoolean("music", true)
+    private var resumed = false
+    private var musicBtn: TextView? = null
 
     init {
         setWillNotDraw(false)
         clipChildren = false
         try { pop = sounds.load(ctx.assets.openFd("scene/pop.wav"), 1) } catch (_: Exception) {}
         try { tok = sounds.load(ctx.assets.openFd("scene/tok.wav"), 1) } catch (_: Exception) {}
+        SOUND.values.toSet().forEach { n ->
+            try { sfx[n] = sounds.load(ctx.assets.openFd("sfx/$n.wav"), 1) } catch (_: Exception) {}
+        }
         refreshScene()
         addButtons()
     }
@@ -200,8 +229,8 @@ class ToyView(ctx: Context) : FrameLayout(ctx) {
                 textSize = 20f; setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setOnClickListener { setScene(i) }
             }
-            row.addView(b, android.widget.LinearLayout.LayoutParams((52 * d).toInt(), (52 * d).toInt()).apply {
-                leftMargin = (10 * d).toInt(); rightMargin = (10 * d).toInt()
+            row.addView(b, android.widget.LinearLayout.LayoutParams((46 * d).toInt(), (46 * d).toInt()).apply {
+                leftMargin = (7 * d).toInt(); rightMargin = (7 * d).toInt()
             })
             buttons.add(b)
         }
@@ -210,6 +239,21 @@ class ToyView(ctx: Context) : FrameLayout(ctx) {
             bottomMargin = (28 * d).toInt()
         })
         styleButtons()
+        // 오른쪽 위 작은 음악 켜고 끄기 (부모용)
+        musicBtn = TextView(context).apply {
+            text = if (musicOn) "♪" else "♪̸"; gravity = android.view.Gravity.CENTER
+            textSize = 18f; setTextColor(Color.WHITE)
+            setShadowLayer(4f, 0f, 0f, Color.argb(140, 0, 0, 0))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(Color.argb(70, 0, 0, 0))
+            }
+            alpha = if (musicOn) 0.9f else 0.35f
+            setOnClickListener { toggleMusic() }
+        }
+        addView(musicBtn, LayoutParams((38 * d).toInt(), (38 * d).toInt()).apply {
+            gravity = android.view.Gravity.TOP or android.view.Gravity.END
+            topMargin = (36 * d).toInt(); rightMargin = (14 * d).toInt()
+        })
     }
 
     private fun styleButtons() {
@@ -235,7 +279,40 @@ class ToyView(ctx: Context) : FrameLayout(ctx) {
         animate().alpha(1f).setDuration(220).start()
     }
 
-    fun release() { sounds.release() }
+    fun release() { sounds.release(); music?.release(); music = null }
+
+    fun onResumed() { resumed = true; updateMusic() }
+    fun onPaused() { resumed = false; music?.pause() }
+
+    /** 지금 배경에 맞는 음악을 (켜져 있으면) 작게 반복 재생 */
+    private fun updateMusic() {
+        val want = bgmFor(sceneIdx, night)
+        if (!musicOn || !resumed) { music?.pause(); return }
+        if (want != musicName || music == null) {
+            music?.release(); music = null; musicName = want
+            try {
+                val fd = context.assets.openFd("bgm/$want.ogg")
+                music = android.media.MediaPlayer().apply {
+                    setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                    setDataSource(fd.fileDescriptor, fd.startOffset, fd.length)
+                    fd.close()
+                    isLooping = true
+                    setVolume(0.35f, 0.35f)
+                    prepare()
+                }
+            } catch (_: Exception) { music = null; return }
+        }
+        music?.let { if (!it.isPlaying) it.start() }
+    }
+
+    private fun toggleMusic() {
+        musicOn = !musicOn
+        context.getSharedPreferences("toy", Context.MODE_PRIVATE).edit().putBoolean("music", musicOn).apply()
+        musicBtn?.alpha = if (musicOn) 0.9f else 0.35f
+        musicBtn?.text = if (musicOn) "♪" else "♪̸"
+        updateMusic()
+    }
 
     private fun loadPng(path: String): Bitmap? =
         try { context.assets.open(path).use { BitmapFactory.decodeStream(it) } } catch (_: Exception) { null }
@@ -253,6 +330,7 @@ class ToyView(ctx: Context) : FrameLayout(ctx) {
         base = load(k)
         smileAll = if (sceneIdx == DANU) load("all_$k") else null
         smileDanu = if (sceneIdx == DANU) load("smile_$k") else null
+        updateMusic()
         if (stickers.isEmpty()) FRIENDS.forEach { f ->
             val a = loadPng("sticker/${f.id}.png") ?: return@forEach
             stickers[f.id] = a to loadPng("sticker/${f.id}_smile.png")
@@ -412,7 +490,8 @@ class ToyView(ctx: Context) : FrameLayout(ctx) {
         val p = plays[f.id]
         if (p != null) p.start = SystemClock.uptimeMillis() - FADE_IN.toLong() else plays[f.id] = Play(f, SystemClock.uptimeMillis())
         performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-        play(pop, 0.8f, f.pitch)
+        val snd = sfx[SOUND[f.id]]
+        if (snd != null) play(snd, 0.9f, 1f) else play(pop, 0.8f, f.pitch)
         val m = mapRect(f.rect)
         burst(m.centerX(), m.centerY(), f.marks, f.colors, 8, maxOf(m.width(), m.height()) / resources.displayMetrics.density * 0.9f)
         invalidate()
