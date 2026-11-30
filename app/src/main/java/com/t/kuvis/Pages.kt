@@ -209,9 +209,11 @@ class CalendarPage(home: HomeActivity) : Page(home) {
             Seg(it, a, b)
         }.sortedWith(compareBy<Seg> { -(it.to - it.from) }.thenBy { it.from }.thenBy { !it.e.allDay }.thenBy { it.e.begin })
         // 이름이 길면 두 줄 막대(높이 30dp), 아니면 한 줄(17dp). 칸 높이 안에 들어가는 만큼만 줄을 쌓음
-        val cellW = (home.resources.displayMetrics.widthPixels - home.dp(28)) / 7f
+        // 칸 너비: 화면 양옆 여백 + 달력 카드 안쪽 여백(16dp×2) 등을 빼고 7로 나눔 (전에는 여백을 작게 잡아 '준상 결혼'처럼 조금 긴 이름이 한 줄로 잘못 판단됨)
+        val cellW = (home.resources.displayMetrics.widthPixels - home.dp(64)) / 7f
         val tp = android.graphics.Paint().apply { textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 11.5f, home.resources.displayMetrics) }
-        fun twoLine(sg: Seg) = tp.measureText(sg.e.title) > cellW * (sg.to - sg.from + 1) - home.dp(7)
+        // 조금이라도 넘치면 두 줄로 (T: 짧아도 안 들어가면 내려가게)
+        fun twoLine(sg: Seg) = tp.measureText(sg.e.title) * 1.04f > cellW * (sg.to - sg.from + 1) - home.dp(7)
         // 높이는 실제 글자 크기(휴대폰 글꼴 크기 설정 포함)로 잼 — 두 줄 글자가 잘리지 않게 (단위: px)
         val fs = tp.fontSpacing
         val H1 = maxOf(home.dp(17), kotlin.math.ceil(fs).toInt() + home.dp(2))
