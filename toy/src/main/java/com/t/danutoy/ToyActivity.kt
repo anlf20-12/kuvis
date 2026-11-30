@@ -179,37 +179,40 @@ class ToyView(ctx: Context) : FrameLayout(ctx) {
         paint.alpha = 255
         c.drawBitmap(b, null, dst, paint)
         val now = SystemClock.uptimeMillis()
-        // 스티커 친구는 늘 그려 둠 (누르면 웃는 스티커로)
-        for (f in FRIENDS) {
-            if (f.night != null && f.night != night) continue
-            val st = stickers[f.id] ?: continue
-            val p = plays[f.id]
-            drawSticker(c, f, st, p?.let { (now - it.start).toFloat() })
-        }
         val done = ArrayList<String>()
         for ((id, p) in plays) {
             val t = (now - p.start).toFloat()
             if (t >= TOTAL) { done.add(id); continue }
-            if (!stickers.containsKey(id)) drawFriend(c, p.friend, t)
+            val st = stickers[id]
+            if (st != null) drawSticker(c, p.friend, st, t) else drawFriend(c, p.friend, t)
         }
         done.forEach { plays.remove(it) }
         if (plays.isNotEmpty()) postInvalidateOnAnimation()
     }
 
-    /** 스티커: 자리 안에 비율 그대로 맞추고 발 기준. 누르면 웃는 스티커로 바뀌고 통통 튐 */
-    private fun drawSticker(c: Canvas, f: Friend, st: Pair<Bitmap, Bitmap?>, t: Float?) {
-        val smiling = t != null && t < HOLD_END && st.second != null
-        val bmp = if (smiling) st.second!! else st.first
+    /** 스티커: 누르면 그 친구의 웃는 스티커가 그 자리에서 뿅 튀어나와 흔들리다 쏙 들어감 */
+    private fun drawSticker(c: Canvas, f: Friend, st: Pair<Bitmap, Bitmap?>, t: Float) {
+        val bmp = st.second ?: st.first
         val m = mapRect(f.rect)
-        val fit = minOf(m.width() * 1.1f / bmp.width, m.height() * 1.1f / bmp.height)
+        val target = maxOf(m.width(), m.height()) * 1.35f
+        val fit = target / maxOf(bmp.width, bmp.height)
         val w = bmp.width * fit; val h = bmp.height * fit
-        val r = RectF(m.centerX() - w / 2, m.bottom - h, m.centerX() + w / 2, m.bottom)
-        val k = if (t != null && t < BOUNCE * 1.4f) sin(PI.toFloat() * t / (BOUNCE * 1.4f)) else 0f
+        val cx = m.centerX(); val cy = m.centerY() - h * 0.08f
+        // 크기: 튀어나오며 살짝 넘쳤다가 제자리, 끝에 작아지며 사라짐
+        val k = when {
+            t < POP -> { val x = t / POP; (1f - (1f - x) * (1f - x)) * 1.15f }
+            t < POP + 160f -> 1.15f - 0.15f * ((t - POP) / 160f)
+            t < HOLD_END -> 1f
+            else -> 1f - 0.6f * ((t - HOLD_END) / (TOTAL - HOLD_END))
+        }
+        val a = if (t < HOLD_END) 1f else 1f - (t - HOLD_END) / (TOTAL - HOLD_END)
+        val wiggle = if (t in POP..HOLD_END) 6f * sin(2f * PI.toFloat() * (t - POP) / 520f) * (1f - (t - POP) / (HOLD_END - POP)) else 0f
         c.save()
-        c.translate(0f, -h * 0.12f * k)
-        c.scale(1f + 0.08f * k, 1f + 0.08f * k, r.centerX(), r.bottom)
+        c.rotate(wiggle, cx, cy + h / 2)
+        c.scale(k, k, cx, cy + h / 2)
+        paint.alpha = (a.coerceIn(0f, 1f) * 255).toInt()
+        c.drawBitmap(bmp, null, RectF(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2), paint)
         paint.alpha = 255
-        c.drawBitmap(bmp, null, r, paint)
         c.restore()
     }
 
@@ -317,5 +320,6 @@ class ToyView(ctx: Context) : FrameLayout(ctx) {
         const val HOLD_END = 1500f
         const val TOTAL = 1900f
         const val BOUNCE = 420f
+        const val POP = 220f
     }
 }
