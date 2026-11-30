@@ -88,8 +88,10 @@ private class Friend(
     val hidden: Boolean = false,
 )
 
-/** 배경: 0번은 낮/밤 다누 그림, 나머지는 scene/<name>.webp 한 장 */
-private val SCENE_BG = listOf<String?>(null, "beach", "farm")
+/** 배경: 1 사파리, 2 바닷가, 3 농장, 4 다누 그림(낮/밤, null). 번호는 0부터 */
+private val SCENE_BG = listOf<String?>("safari", "beach", "farm", null)
+/** 다누 그림(낮/밤) 배경 번호 */
+private const val DANU = 3
 
 private val PINK = intArrayOf(Color.rgb(244, 143, 177), Color.rgb(240, 98, 146), Color.rgb(255, 171, 190), Color.rgb(239, 83, 80))
 private val GOLD = intArrayOf(Color.rgb(255, 236, 140), Color.rgb(255, 213, 79), Color.rgb(255, 248, 200))
@@ -98,20 +100,31 @@ private val SPRING = intArrayOf(Color.rgb(255, 213, 79), Color.rgb(174, 213, 129
 
 /** 먼저 쓴 친구가 먼저 잡힘 (겹치는 곳은 앞에 있는 친구 우선) */
 private val FRIENDS = listOf(
-    Friend("danu", RectF(168f, 380f, 300f, 500f), listOf("♥"), PINK, 1.0f),
-    Friend("bunny_hug", RectF(110f, 495f, 235f, 645f), listOf("♥", "✿"), PINK, 1.3f),
-    Friend("dog", RectF(5f, 398f, 155f, 570f), listOf("♪", "♫"), SPRING, 0.8f),
-    Friend("duck", RectF(0f, 690f, 108f, 800f), listOf("♪", "♫"), GOLD, 1.6f),
-    Friend("bunny_brown", RectF(338f, 585f, 455f, 708f), listOf("♥", "✿"), PINK, 1.15f),
-    Friend("bunny_white", RectF(370f, 728f, 459f, 875f), listOf("♥", "✿"), PINK, 1.4f),
-    Friend("moon", RectF(255f, 80f, 355f, 175f), listOf("✦", "★", "✧"), GOLD, 0.7f, night = true),
-    Friend("cloud", RectF(245f, 20f, 420f, 215f), listOf("✦", "☁"), SKY, 0.9f, night = false),
-    // 1번 숨은 친구
-    Friend("kitten", RectF(330f, 515f, 459f, 610f), listOf("♥", "✦"), PINK, 1.35f, hidden = true),
-    Friend("squirrel", RectF(0f, 0f, 190f, 230f), listOf("✦", "♪"), GOLD, 1.5f, hidden = true),
-    Friend("butterfly", RectF(0f, 810f, 120f, 990f), listOf("✿", "✦"), SPRING, 1.7f, hidden = true),
-    Friend("hedgehog", RectF(330f, 375f, 459f, 445f), listOf("♥", "✿"), PINK, 1.25f, hidden = true),
-    Friend("owl", RectF(285f, 262f, 425f, 368f), listOf("★", "✧"), GOLD, 0.75f, hidden = true),
+    Friend("danu", RectF(168f, 380f, 300f, 500f), listOf("♥"), PINK, 1.0f, scene = DANU),
+    Friend("bunny_hug", RectF(110f, 495f, 235f, 645f), listOf("♥", "✿"), PINK, 1.3f, scene = DANU),
+    Friend("dog", RectF(5f, 398f, 155f, 570f), listOf("♪", "♫"), SPRING, 0.8f, scene = DANU),
+    Friend("duck", RectF(0f, 690f, 108f, 800f), listOf("♪", "♫"), GOLD, 1.6f, scene = DANU),
+    Friend("bunny_brown", RectF(338f, 585f, 455f, 708f), listOf("♥", "✿"), PINK, 1.15f, scene = DANU),
+    Friend("bunny_white", RectF(370f, 728f, 459f, 875f), listOf("♥", "✿"), PINK, 1.4f, scene = DANU),
+    Friend("moon", RectF(255f, 80f, 355f, 175f), listOf("✦", "★", "✧"), GOLD, 0.7f, night = true, scene = DANU),
+    Friend("cloud", RectF(245f, 20f, 420f, 215f), listOf("✦", "☁"), SKY, 0.9f, night = false, scene = DANU),
+    // 4번 다누 그림 숨은 친구
+    Friend("kitten", RectF(330f, 515f, 459f, 610f), listOf("♥", "✦"), PINK, 1.35f, hidden = true, scene = DANU),
+    Friend("squirrel", RectF(0f, 0f, 190f, 230f), listOf("✦", "♪"), GOLD, 1.5f, hidden = true, scene = DANU),
+    Friend("butterfly", RectF(0f, 810f, 120f, 990f), listOf("✿", "✦"), SPRING, 1.7f, hidden = true, scene = DANU),
+    Friend("hedgehog", RectF(330f, 375f, 459f, 445f), listOf("♥", "✿"), PINK, 1.25f, hidden = true, scene = DANU),
+    Friend("owl", RectF(285f, 262f, 425f, 368f), listOf("★", "✧"), GOLD, 0.75f, hidden = true, scene = DANU),
+    // 1번 사파리 (붙어 있는 친구)
+    Friend("giraffe", RectF(150f, 240f, 265f, 470f), listOf("♪", "✦"), GOLD, 0.95f, scene = 0, resident = true),
+    Friend("zebra", RectF(15f, 545f, 175f, 665f), listOf("♪", "♫"), SKY, 1.1f, scene = 0, resident = true),
+    Friend("elephant", RectF(215f, 640f, 395f, 770f), listOf("♥", "✦"), SKY, 0.6f, scene = 0, resident = true),
+    Friend("lion", RectF(40f, 700f, 185f, 830f), listOf("♥", "★"), GOLD, 0.75f, scene = 0, resident = true),
+    Friend("monkey", RectF(310f, 800f, 420f, 900f), listOf("♪", "♫"), SPRING, 1.55f, scene = 0, resident = true),
+    // 1번 사파리 숨은 친구
+    Friend("hippo", RectF(0f, 470f, 230f, 540f), listOf("♥", "✦"), PINK, 0.7f, scene = 0, hidden = true),
+    Friend("meerkat", RectF(240f, 415f, 459f, 620f), listOf("♪", "✦"), GOLD, 1.5f, scene = 0, hidden = true),
+    Friend("parrot", RectF(285f, 280f, 459f, 405f), listOf("♪", "♫"), PINK, 1.65f, scene = 0, hidden = true),
+    Friend("tiger", RectF(0f, 860f, 140f, 990f), listOf("★", "♥"), GOLD, 0.85f, scene = 0, hidden = true),
     // 2번 바닷가 (스티커가 늘 붙어 있음)
     Friend("gull", RectF(40f, 250f, 170f, 370f), listOf("♪", "✦"), SKY, 1.5f, scene = 1, resident = true),
     Friend("whale", RectF(230f, 420f, 430f, 545f), listOf("✦", "♥"), SKY, 0.6f, scene = 1, resident = true),
@@ -238,8 +251,8 @@ class ToyView(ctx: Context) : FrameLayout(ctx) {
         if (k == loadedKey && base != null) return
         loadedKey = k
         base = load(k)
-        smileAll = if (sceneIdx == 0) load("all_$k") else null
-        smileDanu = if (sceneIdx == 0) load("smile_$k") else null
+        smileAll = if (sceneIdx == DANU) load("all_$k") else null
+        smileDanu = if (sceneIdx == DANU) load("smile_$k") else null
         if (stickers.isEmpty()) FRIENDS.forEach { f ->
             val a = loadPng("sticker/${f.id}.png") ?: return@forEach
             stickers[f.id] = a to loadPng("sticker/${f.id}_smile.png")
