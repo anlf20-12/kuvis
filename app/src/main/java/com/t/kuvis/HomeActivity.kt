@@ -1454,10 +1454,14 @@ class HomeActivity : Activity() {
         folderTitle = txt("", 30f, Color.WHITE, bold = true, gravity = Gravity.CENTER).apply {
             setPadding(dp(16), dp(8), dp(16), dp(8))
             setShadowLayer(dpf(4f), 0f, dpf(1f), Color.argb(160, 0, 0, 0))
-            setOnClickListener { openFolder?.let { renameFolderDialog(it) } }
+            // 이름을 눌러도 바깥을 누른 것과 같이 닫힘 (이름 바꾸기는 ✎ 버튼으로 — T: 이름이 커서 자주 잘못 눌림)
+            setOnClickListener { closeFolder() }
         }
         col.addView(folderTitle, LinearLayout.LayoutParams(MATCH, WRAP))
         val addRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
+        addRow.addView(txt("✎", 26f, Color.WHITE, gravity = Gravity.CENTER).apply {
+            setPadding(dp(14), dp(4), dp(10), dp(4)); setOnClickListener { openFolder?.let { renameFolderDialog(it) } }
+        })
         addRow.addView(txt("⊕", 34f, Color.WHITE, gravity = Gravity.CENTER).apply {
             setPadding(dp(14), 0, dp(14), dp(4)); setOnClickListener { openFolder?.let { addAppsToFolderDialog(it) } }
         })
