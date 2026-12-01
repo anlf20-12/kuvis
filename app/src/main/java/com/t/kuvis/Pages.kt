@@ -248,7 +248,11 @@ class CalendarPage(home: HomeActivity) : Page(home) {
                 val contL = sg.e.startDate.isBefore(d0); val contR = sg.e.endDate.isAfter(d6)
                 val r = home.dpf(3f)
                 row.addView(TextView(home).apply {
-                    text = sg.e.title; textSize = 11.5f; setTextColor(Color.WHITE)
+                    text = sg.e.title; textSize = 11.5f
+                    // 밝은(파스텔) 막대엔 진한 글씨, 어두운 막대엔 흰 글씨
+                    val c = sg.e.color
+                    val lum = (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) / 255
+                    setTextColor(if (lum > 0.62) Color.rgb(40, 40, 48) else Color.WHITE)
                     includeFontPadding = false
                     maxLines = if (barH >= H2) 2 else 1; ellipsize = TextUtils.TruncateAt.END
                     setLineSpacing(0f, 0.95f)
