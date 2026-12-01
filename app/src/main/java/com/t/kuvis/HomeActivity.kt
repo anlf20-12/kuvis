@@ -54,6 +54,9 @@ class AppEntry(val label: String, val pkg: String, val icon: Drawable?, val cate
 
 const val GAME_HUB = "com.samsung.android.game.gamehome"
 
+/** 앱 서랍의 '쿠비스 음성' 자리 표시 (진짜 패키지가 아님 → launch()에서 대화 창을 엶) */
+const val VOICE_KEY = "com.t.kuvis.voice"
+
 /** 쿠비스 홈 화면(런처) */
 class HomeActivity : Activity() {
 
@@ -1122,6 +1125,12 @@ class HomeActivity : Activity() {
                     else (l + AppEntry("쿠비스 설정", packageName, try { pm.getApplicationIcon(packageName) } catch (_: Exception) { null }))
                         .sortedWith { a, b -> col.compare(a.label, b.label) }
                 }
+                .let { l ->
+                    // '쿠비스 음성' 아이콘 (누르면 대화 창) — 고정줄·홈에도 놓을 수 있게 따로 넣음
+                    val voiceIcon = try { getDrawable(R.mipmap.ic_voice) } catch (_: Exception) { null }
+                    (l.filter { it.pkg != VOICE_KEY } + AppEntry("쿠비스 음성", VOICE_KEY, voiceIcon))
+                        .sortedWith { a, b -> col.compare(a.label, b.label) }
+                }
             runOnUiThread {
                 apps = list
                 HomeGrid.prune(this, list.map { it.pkg }.toSet())
@@ -1269,6 +1278,7 @@ class HomeActivity : Activity() {
 
     fun launch(pkg: String) {
         if (pkg == packageName) { SettingsActivity.open(this); return }
+        if (pkg == VOICE_KEY) { safeStart(Intent(this, AssistActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return }
         val i = packageManager.getLaunchIntentForPackage(pkg) ?: return
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         safeStart(i)
@@ -1289,7 +1299,8 @@ class HomeActivity : Activity() {
         val items = mutableListOf("홈 화면에 추가")
         if (app.pkg in dock) { items.add("고정줄에서 빼기"); if (dock.size > 1) items.add("고정줄 자리 옮기기") }
         else items.add("고정줄에 넣기")
-        items.add("폴더 옮기기"); items.add("숨기기"); items.add("앱 정보"); items.add("앱 삭제")
+        items.add("폴더 옮기기"); items.add("숨기기")
+        if (app.pkg != VOICE_KEY) { items.add("앱 정보"); items.add("앱 삭제") }
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(app.label)
             .setItems(items.toTypedArray()) { _, w ->
