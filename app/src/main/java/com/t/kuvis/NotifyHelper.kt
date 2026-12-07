@@ -31,4 +31,21 @@ object NotifyHelper {
 
     fun reply(ctx: Context, index: Int, message: String) =
         call(ctx, "reply", null, Bundle().apply { putInt("index", index); putString("message", message) })
+
+    /** 도우미 버전 (설치 안 됨/응답 없음이면 0) */
+    fun version(ctx: Context): Int {
+        if (!installed(ctx)) return 0
+        return try { ctx.contentResolver.call(URI, "status", null, null)?.getInt("version") ?: 0 } catch (_: Exception) { 0 }
+    }
+
+    /** 돈 메모 목록(JSON 배열 글자, 최신순) */
+    fun moneyList(ctx: Context): String = call(ctx, "money_list", null, null)
+
+    fun moneyMemo(ctx: Context, id: String, memo: String): Boolean = try {
+        ctx.contentResolver.call(URI, "money_memo", null, Bundle().apply { putString("id", id); putString("memo", memo) })?.getBoolean("ok") ?: false
+    } catch (_: Exception) { false }
+
+    fun moneyDelete(ctx: Context, id: String): Boolean = try {
+        ctx.contentResolver.call(URI, "money_delete", null, Bundle().apply { putString("id", id) })?.getBoolean("ok") ?: false
+    } catch (_: Exception) { false }
 }

@@ -33,7 +33,17 @@ class HelperListener : NotificationListenerService() {
     }
 
     override fun onListenerConnected() { instance = this }
-    override fun onListenerDisconnected() { if (instance === this) instance = null }
+    override fun onListenerDisconnected() {
+        if (instance === this) instance = null
+        // 끊기면 다시 붙여 달라고 요청 (돈 메모 알림을 놓치지 않게)
+        if (android.os.Build.VERSION.SDK_INT >= 24)
+            try { requestRebind(android.content.ComponentName(this, HelperListener::class.java)) } catch (_: Exception) {}
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        sbn ?: return
+        try { Money.onPosted(this, sbn) } catch (_: Exception) {}
+    }
     override fun onDestroy() { super.onDestroy(); if (instance === this) instance = null }
 }
 
@@ -57,10 +67,13 @@ class HelperProvider : ContentProvider() {
                 "status" -> {
                     out.putBoolean("enabled", HelperListener.enabled(ctx))
                     out.putBoolean("connected", HelperListener.instance != null)
-                    out.putInt("version", 1)
+                    out.putInt("version", 2)
                 }
                 "list" -> out.putString("text", Notifs.read(ctx, arg ?: ""))
                 "reply" -> out.putString("text", Notifs.reply(ctx, extras?.getInt("index") ?: 0, extras?.getString("message") ?: ""))
+                "money_list" -> out.putString("text", Money.listJson(ctx))
+                "money_memo" -> out.putBoolean("ok", Money.setMemo(ctx, extras?.getString("id") ?: "", extras?.getString("memo") ?: ""))
+                "money_delete" -> out.putBoolean("ok", Money.delete(ctx, extras?.getString("id") ?: ""))
                 else -> out.putString("error", "모르는 요청: $method")
             }
         } catch (e: Exception) {
@@ -90,7 +103,7 @@ class HelperActivity : Activity() {
         }
         box.addView(TextView(this).apply { text = "쿠비스 알림 도우미"; textSize = 22f; setTextColor(Color.WHITE); gravity = Gravity.CENTER })
         box.addView(TextView(this).apply {
-            text = "쿠비스가 카톡·문자 같은 알림을 읽고 답장할 수 있게 도와주는 작은 앱이에요. 알림 내용은 쿠비스에게만 전달되고 다른 곳으로 보내지 않아요."
+            text = "쿠비스가 카톡·문자 같은 알림을 읽고 답장할 수 있게 도와주는 작은 앱이에요. KB 입출금 알림이 오면 '돈 메모'에 저장하고 메모를 남기라고 알려 줘요. 알림 내용은 쿠비스에게만 전달되고 다른 곳으로 보내지 않아요."
             textSize = 15f; setTextColor(Color.parseColor("#AAB4C8")); gravity = Gravity.CENTER
             setPadding(0, (16 * d).toInt(), 0, (16 * d).toInt())
         })
@@ -100,7 +113,21 @@ class HelperActivity : Activity() {
             text = "알림 접근 켜기"; isAllCaps = false
             setOnClickListener { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
         })
+        box.addView(Button(this).apply {
+            text = "잠들지 않게 하기 (배터리 최적화 끄기)"; isAllCaps = false
+            setOnClickListener {
+                try {
+                    startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+                } catch (_: Exception) {
+                    try { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (_: Exception) {}
+                }
+            }
+        })
         setContentView(box)
+        // 메모 알림을 띄우려면 알림 권한 필요 (안드로이드 13+)
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
     }
 
     override fun onResume() {

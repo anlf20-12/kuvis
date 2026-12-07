@@ -116,6 +116,18 @@
             </intent-filter>
         </activity>
 
+        <!-- 돈 메모 (KB 입출금 내역 + 메모). 알림 도우미의 메모 알림을 누르면 열림 -->
+        <activity
+            android:name=".MoneyActivity"
+            android:exported="true"
+            android:label="돈 메모"
+            android:icon="@mipmap/ic_money"
+            android:taskAffinity="com.t.kuvis.money"
+            android:launchMode="singleTask"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize|stateAlwaysHidden"
+            android:theme="@style/Kuvis.Settings" />
+
         <!-- 앱 서랍의 '쿠비스 음성' 아이콘: 누르면 대화 창(음성 모드) -->
         <activity-alias
             android:name=".VoiceLauncher"
