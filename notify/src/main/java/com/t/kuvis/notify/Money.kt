@@ -211,7 +211,13 @@ object Money {
         val memoIntent = Intent(ctx, MoneyReceiver::class.java).setAction(ACTION_MEMO).putExtra("id", id).putExtra("nid", nid)
         val memoPi = PendingIntent.getBroadcast(ctx, nid, memoIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))
-        val input = RemoteInput.Builder(INPUT_KEY).setLabel(if (inn) "무슨 돈이에요?" else "어디에 썼어요?").build()
+        // 최근에 쓴 메모를 알림에서 바로 고를 수 있게 (직접 입력도 가능)
+        val recent = all(ctx).sortedByDescending { it.optLong("time") }
+            .map { it.optString("memo") }.filter { it.isNotBlank() }.distinct().take(5)
+        val input = RemoteInput.Builder(INPUT_KEY).setLabel(if (inn) "무슨 돈이에요?" else "어디에 썼어요?")
+            .apply { if (recent.isNotEmpty()) setChoices(recent.toTypedArray<CharSequence>()) }
+            .setAllowFreeFormInput(true)
+            .build()
         val memoAction = Notification.Action.Builder(null, "메모", memoPi).addRemoteInput(input).build()
         val laterPi = PendingIntent.getBroadcast(ctx, nid + 1,
             Intent(ctx, MoneyReceiver::class.java).setAction(ACTION_LATER).putExtra("nid", nid),
