@@ -639,7 +639,7 @@ class MoneyActivity : Activity() {
         }
     }
 
-    // ------------------------------------------------------------------ 꼭 보낼 돈
+    // ------------------------------------------------------------------ 꼭 보낼 돈 (달마다 확인)
     private fun drawBills() {
         val bills = MoneyBills.bills(this).filter { it.optString("acct") == acct }
         val card = LinearLayout(this).apply {
@@ -647,52 +647,57 @@ class MoneyActivity : Activity() {
             background = rounded(C.panel, dpf(18f)); setPadding(dp(14), dp(12), dp(14), dp(8))
         }
         val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        head.addView(txt("꼭 보낼 돈", 13f, C.dim, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
+        head.addView(txt("꼭 보낼 돈 · 달마다", 13f, C.dim, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
         head.addView(txt("+ 추가", 13f, C.accent, bold = true).apply { setPadding(dp(8), dp(2), 0, dp(2)); setOnClickListener { editBill(null) } })
         card.addView(head)
         if (bills.isEmpty()) {
-            card.addView(txt("매달 꼭 보내야 하는 돈을 넣어 두면, 안 보냈을 때 빨간색으로 알려 줘요.", 13f, C.dim).apply { setPadding(0, dp(6), 0, dp(6)) })
+            card.addView(txt("달마다 꼭 보내야 하는 돈을 넣어 두면, 이번 달에 안 보냈거나 지난달을 놓쳤을 때 빨간색으로 알려 줘요.", 13f, C.dim).apply { setPadding(0, dp(6), 0, dp(6)) })
         }
-        val order = listOf(MoneyBills.State.LATE, MoneyBills.State.SOON, MoneyBills.State.LATER, MoneyBills.State.PAID)
+        val order = listOf(MoneyBills.State.LATE, MoneyBills.State.NOW, MoneyBills.State.PAID)
         bills.map { it to MoneyBills.status(it, allItems) }.sortedBy { order.indexOf(it.second.state) }.forEach { (b, st) ->
-            val color = when (st.state) {
-                MoneyBills.State.PAID -> C.green; MoneyBills.State.LATE -> red
-                MoneyBills.State.SOON -> dash; MoneyBills.State.LATER -> C.dim
-            }
+            val color = if (st.state == MoneyBills.State.PAID) C.green else red
             val r = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(10), dp(9), dp(10), dp(9))
-                if (st.state == MoneyBills.State.LATE) background = rounded(Color.argb(40, 248, 113, 113), dpf(12f), dp(1), red)
+                if (st.state == MoneyBills.State.LATE) background = rounded(Color.argb(46, 248, 113, 113), dpf(12f), dp(1), red)
+                else if (st.state == MoneyBills.State.NOW) background = rounded(Color.argb(22, 248, 113, 113), dpf(12f))
                 setOnClickListener { billMenu(b, st) }
             }
             val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            left.addView(txt(b.optString("name"), 16f, if (st.state == MoneyBills.State.LATE) red else C.text, bold = true))
-            left.addView(txt(won(b.optLong("amount")) + " · 매달 ${b.optInt("day")}일" +
+            left.addView(txt(b.optString("name"), 16f, if (st.state == MoneyBills.State.PAID) C.text else red, bold = true))
+            left.addView(txt(won(b.optLong("amount")) + " · 달마다" +
                 (b.optString("who").takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""), 12f, C.dim))
             r.addView(left, LinearLayout.LayoutParams(0, -2, 1f))
-            r.addView(txt(st.label, 14f, color, bold = true))
+            r.addView(txt(st.label, 14f, color, bold = true).apply { gravity = Gravity.END })
             card.addView(r, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
         }
         box.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
     }
 
     private fun billMenu(b: JSONObject, st: MoneyBills.Status) {
-        val ym = MoneyBills.ymFmt.format(Date())
-        val manualPaid = b.optString("paid") == ym
         val opts = mutableListOf<String>()
-        if (st.state != MoneyBills.State.PAID) opts.add("이번 달은 보냈어요")
-        if (manualPaid) opts.add("'보냈어요' 취소")
+        st.unpaid.forEach { opts.add("${MoneyBills.monthLabel(it)}은 보냈어요") }
+        val manual = MoneyBills.paidMonths(b).sorted()
+        manual.forEach { opts.add("${MoneyBills.monthLabel(it)} '보냈어요' 취소") }
         opts.add("고치기"); opts.add("지우기")
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(b.optString("name"))
             .setItems(opts.toTypedArray()) { _, w ->
                 val l = MoneyBills.bills(this)
                 val m = l.firstOrNull { it.optString("id") == b.optString("id") } ?: return@setItems
-                when (opts[w]) {
-                    "이번 달은 보냈어요" -> { m.put("paid", ym); MoneyBills.saveBills(this, l); load() }
-                    "'보냈어요' 취소" -> { m.remove("paid"); MoneyBills.saveBills(this, l); load() }
-                    "고치기" -> editBill(b)
-                    "지우기" -> AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                val o = opts[w]
+                val paid = MoneyBills.paidMonths(m)
+                when {
+                    o.endsWith("은 보냈어요") -> {
+                        st.unpaid.firstOrNull { o.startsWith(MoneyBills.monthLabel(it)) }?.let { paid.add(it) }
+                        m.put("paidMonths", JSONArray(paid.sorted())); MoneyBills.saveBills(this, l); load()
+                    }
+                    o.endsWith("'보냈어요' 취소") -> {
+                        manual.firstOrNull { o.startsWith(MoneyBills.monthLabel(it)) }?.let { paid.remove(it) }
+                        m.put("paidMonths", JSONArray(paid.sorted())); MoneyBills.saveBills(this, l); load()
+                    }
+                    o == "고치기" -> editBill(b)
+                    o == "지우기" -> AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                         .setMessage("'${b.optString("name")}'을(를) 꼭 보낼 돈에서 지울까요?")
                         .setPositiveButton("지우기") { _, _ -> MoneyBills.saveBills(this, l.filter { it.optString("id") != b.optString("id") }); load() }
                         .setNegativeButton("취소", null).show()
@@ -702,12 +707,11 @@ class MoneyActivity : Activity() {
 
     private fun editBill(b: JSONObject?) {
         val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
-        val nameEt = EditText(this).apply { hint = "무엇 (예: 회관 월세)"; setText(b?.optString("name") ?: ""); inputType = InputType.TYPE_CLASS_TEXT }
+        val nameEt = EditText(this).apply { hint = "무엇 (예: DSM 회비)"; setText(b?.optString("name") ?: ""); inputType = InputType.TYPE_CLASS_TEXT }
         val amountEt = EditText(this).apply { hint = "금액 (원)"; setText(b?.optLong("amount")?.takeIf { it > 0 }?.toString() ?: ""); inputType = InputType.TYPE_CLASS_NUMBER }
-        val whoEt = EditText(this).apply { hint = "받는 사람 이름 (알림에 찍히는 이름, 없어도 됨)"; setText(b?.optString("who") ?: ""); inputType = InputType.TYPE_CLASS_TEXT }
-        val dayEt = EditText(this).apply { hint = "매달 며칠까지 (1~31)"; setText(b?.optInt("day")?.takeIf { it > 0 }?.toString() ?: ""); inputType = InputType.TYPE_CLASS_NUMBER }
-        listOf(nameEt, amountEt, whoEt, dayEt).forEach { wrap.addView(it) }
-        wrap.addView(txt("이번 달에 이 통장에서 같은 금액이 나가면(받는 사람을 넣었으면 그 이름까지 맞으면) 자동으로 '보냄 ✓'이 돼요.", 12f, C.dim).apply { setPadding(0, dp(6), 0, 0) })
+        val whoEt = EditText(this).apply { hint = "받는 곳 이름 (예: 빚진자들선교회, 없어도 됨)"; setText(b?.optString("who") ?: ""); inputType = InputType.TYPE_CLASS_TEXT }
+        listOf(nameEt, amountEt, whoEt).forEach { wrap.addView(it) }
+        wrap.addView(txt("달마다 이 통장에서 같은 금액이 나가면(받는 곳을 넣었으면 그 이름까지 맞으면) 자동으로 '보냄 ✓'. 날짜는 상관없고, 안 보낸 채 다음 달이 되면 지난달도 '안 보냄'으로 남아요.", 12f, C.dim).apply { setPadding(0, dp(6), 0, 0) })
         val dlg = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(if (b == null) "꼭 보낼 돈 추가" else "꼭 보낼 돈 고치기")
             .setView(ScrollView(this).apply { addView(wrap) })
@@ -715,17 +719,16 @@ class MoneyActivity : Activity() {
         dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val name = nameEt.text.toString().trim()
             val amount = amountEt.text.toString().replace(",", "").toLongOrNull()
-            val day = dayEt.text.toString().toIntOrNull()
             if (name.isEmpty()) { nameEt.error = "무엇인지 넣어 주세요"; return@setOnClickListener }
             if (amount == null || amount <= 0) { amountEt.error = "금액을 넣어 주세요"; return@setOnClickListener }
-            if (day == null || day !in 1..31) { dayEt.error = "1~31 사이로 넣어 주세요"; return@setOnClickListener }
             val l = MoneyBills.bills(this)
             val id = b?.optString("id") ?: "bill${System.currentTimeMillis()}"
             val old = l.firstOrNull { it.optString("id") == id }
             l.removeAll { it.optString("id") == id }
             l.add(JSONObject().put("id", id).put("acct", b?.optString("acct") ?: acct).put("name", name)
-                .put("amount", amount).put("who", whoEt.text.toString().trim()).put("day", day)
-                .apply { old?.optString("paid")?.takeIf { it.isNotBlank() }?.let { put("paid", it) } })
+                .put("amount", amount).put("who", whoEt.text.toString().trim())
+                .put("start", old?.optString("start")?.takeIf { it.isNotBlank() } ?: MoneyBills.ymFmt.format(Date()))
+                .put("paidMonths", old?.optJSONArray("paidMonths") ?: JSONArray()))
             MoneyBills.saveBills(this, l)
             dlg.dismiss(); load()
         }

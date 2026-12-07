@@ -36,7 +36,10 @@ object Money {
     fun isKakao(pkg: String) = pkg.startsWith("com.kakaobank")
 
     /** 등록한 통장(카카오뱅크 등): [{id, name, match}] — match는 알림에서 찾을 글자(끝번호·통장 이름), 쉼표로 여러 개 */
-    fun accountsJson(ctx: Context): String = prefs(ctx).getString("accounts", "[]") ?: "[]"
+    /** 기본 통장: 카카오뱅크 군디(끝번호 0938) — T가 따로 넣지 않아도 되게 */
+    const val DEFAULT_ACCOUNTS = "[{\"id\":\"gundi\",\"name\":\"군디\",\"bank\":\"kakao\",\"match\":\"0938\"}]"
+    fun accountsJson(ctx: Context): String =
+        prefs(ctx).getString("accounts", null)?.takeIf { it != "[]" } ?: DEFAULT_ACCOUNTS
     fun setAccounts(ctx: Context, json: String) { prefs(ctx).edit().putString("accounts", JSONArray(json).toString()).apply() }
 
     /** 알림 글자에 맞는 통장 (없으면 null = 내 통장이 아님 → 저장 안 함) */

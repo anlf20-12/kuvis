@@ -15,14 +15,17 @@ import java.util.Locale
 
 /**
  * 돈 메모의 통장(계좌)과 '꼭 보낼 돈'.
- * - 통장: KB(기본, id "kb") + 직접 등록한 통장(예: 카카오뱅크 군디). 쿠비스 안에 저장하고 도우미에도 알려 줌
- * - 꼭 보낼 돈: 통장마다 [{id, acct, name, amount, who, day, paid:"yyyy-MM"}]
- *   이번 달에 그 통장에서 같은 금액(+받는 사람 글자)이 나가면 자동으로 보냄 ✓, 날짜 지나면 빨강 + 알림
+ * - 통장: KB(기본, id "kb") + 카카오뱅크 군디(끝번호 0938, 기본으로 들어 있음) + 직접 등록한 통장
+ * - 꼭 보낼 돈: [{id, acct, name, amount, who, start:"yyyy-MM", paidMonths:["yyyy-MM",…]}]
+ *   **달마다** 확인(날짜 상관없음). 처음 넣은 달부터 이번 달까지 달마다 보냈는지 보고,
+ *   안 보낸 채 달이 넘어가면 그 달도 '안 보냄'으로 계속 남음.
+ *   보냈는지: 그 통장에서 같은 금액(+받는 사람 글자) 출금 → 가장 오래된 안 보낸 달부터 채움. 손으로 '보냈어요'도 가능
  */
 object MoneyBills {
     private const val PREF = "money_manual"
     private const val CH = "money_bills"
     val ymFmt = SimpleDateFormat("yyyy-MM", Locale.KOREAN)
+    private val DEFAULT = JSONObject().put("id", "gundi").put("name", "군디").put("bank", "kakao").put("match", "0938")
 
     private fun sp(ctx: Context) = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
 
@@ -36,8 +39,11 @@ object MoneyBills {
     }
 
     // ------------------------------------------------------------- 통장
-    /** 등록한 통장 (KB는 빼고) */
-    fun accounts(ctx: Context): MutableList<JSONObject> = arr(ctx, "accounts")
+    /** 등록한 통장 (KB는 빼고). 처음엔 군디(0938)가 기본으로 들어 있음 */
+    fun accounts(ctx: Context): MutableList<JSONObject> {
+        if (!sp(ctx).contains("accounts")) { put(ctx, "accounts", listOf(JSONObject(DEFAULT.toString()))) }
+        return arr(ctx, "accounts")
+    }
     fun saveAccounts(ctx: Context, l: List<JSONObject>) {
         put(ctx, "accounts", l)
         val a = JSONArray(); l.forEach { a.put(it) }
@@ -48,46 +54,65 @@ object MoneyBills {
     fun bills(ctx: Context): MutableList<JSONObject> = arr(ctx, "bills")
     fun saveBills(ctx: Context, l: List<JSONObject>) = put(ctx, "bills", l)
 
-    enum class State { PAID, LATER, SOON, LATE }
-    class Status(val state: State, val days: Int, val label: String)
+    enum class State { PAID, NOW, LATE }
+    class Status(val state: State, val unpaid: List<String>, val label: String)
 
-    /** 이번 달 마감일 (31일로 정했는데 30일까지인 달이면 30일) */
-    private fun dueOf(day: Int): Calendar = Calendar.getInstance().apply {
-        set(Calendar.DAY_OF_MONTH, 1)
-        set(Calendar.DAY_OF_MONTH, day.coerceIn(1, getActualMaximum(Calendar.DAY_OF_MONTH)))
-        set(Calendar.HOUR_OF_DAY, 23); set(Calendar.MINUTE, 59); set(Calendar.SECOND, 59)
+    private fun monthStart(ym: String): Long = Calendar.getInstance().apply {
+        time = ymFmt.parse(ym) ?: Date(); set(Calendar.DAY_OF_MONTH, 1)
+        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
+    /** 처음 넣은 달부터 이번 달까지 */
+    private fun months(b: JSONObject): List<String> {
+        val now = ymFmt.format(Date())
+        val start = b.optString("start").ifBlank { now }
+        val out = ArrayList<String>()
+        val c = Calendar.getInstance().apply { timeInMillis = monthStart(start) }
+        while (ymFmt.format(c.time) <= now && out.size < 60) { out.add(ymFmt.format(c.time)); c.add(Calendar.MONTH, 1) }
+        return out
     }
 
-    /** 이번 달에 이 비용이 나갔는지: 손으로 '보냈어요' 했거나, 그 통장에서 같은 금액(+받는 사람 글자)이 나감 */
-    fun paidBy(b: JSONObject, items: List<JSONObject>): JSONObject? {
-        val start = Calendar.getInstance().apply {
-            set(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0)
-        }.timeInMillis
+    fun paidMonths(b: JSONObject): MutableSet<String> {
+        val a = b.optJSONArray("paidMonths") ?: JSONArray()
+        return (0 until a.length()).map { a.getString(it) }.toMutableSet()
+    }
+
+    /** 안 보낸 달 목록 (오래된 순) */
+    fun unpaid(b: JSONObject, items: List<JSONObject>): List<String> {
+        val ms = months(b)
+        val paid = paidMonths(b)
+        val todo = ms.filter { it !in paid }.toMutableList()
+        if (todo.isEmpty()) return todo
         val who = b.optString("who").replace(" ", "")
-        return items.firstOrNull { e ->
+        val pays = items.filter { e ->
             e.optString("acct", "kb") == b.optString("acct") && e.optString("dir") != "in" &&
-                e.optLong("time") >= start && e.optLong("amount") == b.optLong("amount") &&
+                e.optLong("time") >= monthStart(ms.first()) && e.optLong("amount") == b.optLong("amount") &&
                 (who.isEmpty() || (e.optString("place") + e.optString("raw") + e.optString("memo")).replace(" ", "").contains(who))
+        }.sortedBy { it.optLong("time") }
+        // 보낸 돈 하나가 그 달 이전의 가장 오래된 안 보낸 달을 채움 (늦게 몰아 보내도 맞춰짐)
+        for (p in pays) {
+            val pm = ymFmt.format(Date(p.optLong("time")))
+            val i = todo.indexOfFirst { it <= pm }
+            if (i >= 0) todo.removeAt(i)
+            if (todo.isEmpty()) break
         }
+        return todo
     }
+
+    fun monthLabel(ym: String) = ym.substring(5).trimStart('0') + "월"
 
     fun status(b: JSONObject, items: List<JSONObject>): Status {
-        val ym = ymFmt.format(Date())
-        if (b.optString("paid") == ym || paidBy(b, items) != null) return Status(State.PAID, 0, "보냄 ✓")
-        val now = Calendar.getInstance()
-        val due = dueOf(b.optInt("day", 1))
-        val days = ((due.timeInMillis - now.timeInMillis) / 86_400_000L).toInt()
+        val now = ymFmt.format(Date())
+        val u = unpaid(b, items)
         return when {
-            now.after(due) -> {
-                val late = ((now.timeInMillis - due.timeInMillis) / 86_400_000L).toInt() + 1
-                Status(State.LATE, late, "안 보냄 · ${late}일 지남")
-            }
-            days <= 3 -> Status(State.SOON, days, if (days == 0) "오늘까지" else "${days}일 남음")
-            else -> Status(State.LATER, days, "${due.get(Calendar.DAY_OF_MONTH)}일까지")
+            u.isEmpty() -> Status(State.PAID, u, "이번 달 보냄 ✓")
+            u.size == 1 && u[0] == now -> Status(State.NOW, u, "이번 달 아직")
+            else -> Status(State.LATE, u, u.joinToString("·") { monthLabel(it) } + " 안 보냄")
         }
     }
 
-    // ------------------------------------------------------------- 알림 (홈 화면이 켜질 때 하루 한 번 확인)
+    // ------------------------------------------------------------- 알림
+    // 지난달부터 안 보낸 게 있으면 매일 한 번 / 이번 달 것만 남았으면 25일부터 매일 한 번
     fun remind(ctx: Context) {
         val bills = bills(ctx)
         if (bills.isEmpty()) return
@@ -100,7 +125,9 @@ object MoneyBills {
                 } else emptyList()
                 val all = items + arr(ctx, "list")
                 val names = HashMap<String, String>().apply { put("kb", "KB"); accounts(ctx).forEach { put(it.optString("id"), it.optString("name")) } }
-                val due = bills.map { it to status(it, all) }.filter { it.second.state == State.LATE || it.second.state == State.SOON }
+                val late25 = Calendar.getInstance().get(Calendar.DAY_OF_MONTH) >= 25
+                val due = bills.map { it to status(it, all) }
+                    .filter { it.second.state == State.LATE || (it.second.state == State.NOW && late25) }
                 if (due.isNotEmpty()) notify(ctx, due.map { (b, s) -> "[${names[b.optString("acct")] ?: ""}] ${b.optString("name")} ${String.format("%,d", b.optLong("amount"))}원 · ${s.label}" },
                     due.any { it.second.state == State.LATE })
                 sp(ctx).edit().putString("billsRemindDay", today).apply()
@@ -117,10 +144,10 @@ object MoneyBills {
         val b = if (Build.VERSION.SDK_INT >= 26) android.app.Notification.Builder(ctx, CH)
                 else @Suppress("DEPRECATION") android.app.Notification.Builder(ctx)
         val n = b.setSmallIcon(android.R.drawable.stat_sys_warning)
-            .setContentTitle(if (late) "꼭 보낼 돈을 아직 안 보냈어요" else "곧 보내야 할 돈이 있어요")
+            .setContentTitle(if (late) "지난달 꼭 보낼 돈을 안 보냈어요" else "이번 달 꼭 보낼 돈이 남았어요")
             .setContentText(lines.first())
             .setStyle(android.app.Notification.BigTextStyle().bigText(lines.joinToString("\n")))
-            .setColor(if (late) 0xFFEF4444.toInt() else 0xFFFBBF24.toInt())
+            .setColor(0xFFEF4444.toInt())
             .setContentIntent(pi).setAutoCancel(true).build()
         try { nm.notify(7801, n) } catch (_: SecurityException) {}
     }
