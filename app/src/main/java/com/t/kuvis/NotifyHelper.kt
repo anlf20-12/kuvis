@@ -48,4 +48,18 @@ object NotifyHelper {
     fun moneyDelete(ctx: Context, id: String): Boolean = try {
         ctx.contentResolver.call(URI, "money_delete", null, Bundle().apply { putString("id", id) })?.getBoolean("ok") ?: false
     } catch (_: Exception) { false }
+
+    fun moneyPatch(ctx: Context, id: String, json: String): Boolean = try {
+        ctx.contentResolver.call(URI, "money_patch", null, Bundle().apply { putString("id", id); putString("json", json) })?.getBoolean("ok") ?: false
+    } catch (_: Exception) { false }
+
+    /** 빠른 메모 목록(JSON 배열). json을 주면 저장하고 저장된 것을 돌려줌 */
+    fun moneyQuick(ctx: Context, json: String? = null): String = try {
+        ctx.contentResolver.call(URI, "money_quick", null, Bundle().apply { if (json != null) putString("json", json) })?.getString("text") ?: "[]"
+    } catch (_: Exception) { "[]" }
+
+    /** 고정 메모 규칙(JSON 객체 "사용처|in/out" → 메모) */
+    fun moneyRules(ctx: Context, json: String? = null): String = try {
+        ctx.contentResolver.call(URI, "money_rules", null, Bundle().apply { if (json != null) putString("json", json) })?.getString("text") ?: "{}"
+    } catch (_: Exception) { "{}" }
 }

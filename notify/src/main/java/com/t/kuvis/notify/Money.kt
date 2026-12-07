@@ -69,9 +69,40 @@ object Money {
     fun setMemo(ctx: Context, id: String, memo: String): Boolean = synchronized(lock) {
         val list = all(ctx)
         val e = list.firstOrNull { it.optString("id") == id } ?: return false
-        e.put("memo", memo.trim())
+        e.put("memo", memo.trim()); e.remove("auto")
         save(ctx, list)
         true
+    }
+
+    /** 내역 일부 고치기 (먼저 쓴 돈·돌려받음 표시 등). 값이 null이면 그 칸을 지움 */
+    fun patch(ctx: Context, id: String, json: String): Boolean = synchronized(lock) {
+        val list = all(ctx)
+        val e = list.firstOrNull { it.optString("id") == id } ?: return false
+        val p = try { JSONObject(json) } catch (_: Exception) { return false }
+        for (k in p.keys()) { if (p.isNull(k)) e.remove(k) else e.put(k, p.get(k)) }
+        save(ctx, list)
+        true
+    }
+
+    // ---------------------------------------------------------------- 빠른 메모 · 고정 메모
+    fun quickJson(ctx: Context): String = prefs(ctx).getString("quick", "[]") ?: "[]"
+    fun setQuick(ctx: Context, json: String) { prefs(ctx).edit().putString("quick", JSONArray(json).toString()).apply() }
+
+    /** 고정 메모: "사용처|in" 또는 "사용처|out" → 메모 */
+    fun rulesJson(ctx: Context): String = prefs(ctx).getString("rules", "{}") ?: "{}"
+    fun setRules(ctx: Context, json: String) { prefs(ctx).edit().putString("rules", JSONObject(json).toString()).apply() }
+
+    private fun quick(ctx: Context): List<String> = try {
+        val a = JSONArray(quickJson(ctx)); List(a.length()) { a.getString(it) }.filter { it.isNotBlank() }
+    } catch (_: Exception) { emptyList() }
+
+    /** 자동 메모: ① 고정 메모로 정해 둔 것 ② 같은 사용처·방향에 같은 메모가 최근 3번 이어진 것 */
+    private fun autoMemo(ctx: Context, list: List<JSONObject>, place: String, dir: String): String? {
+        if (place.isBlank()) return null
+        try { JSONObject(rulesJson(ctx)).optString("$place|$dir").takeIf { it.isNotBlank() }?.let { return it } } catch (_: Exception) {}
+        val last = list.filter { it.optString("place") == place && it.optString("dir") == dir && it.optString("memo").isNotBlank() }
+            .sortedByDescending { it.optLong("time") }.take(3).map { it.optString("memo") }
+        return if (last.size == 3 && last.distinct().size == 1) last[0] else null
     }
 
     fun delete(ctx: Context, id: String): Boolean = synchronized(lock) {
@@ -129,10 +160,11 @@ object Money {
                 p.balance?.let { put("balance", it) }
                 if (p.place.isNotBlank()) put("place", p.place)
             }
+            if (p.amount != null) autoMemo(ctx, list, p.place, p.dir)?.let { entry.put("memo", it); entry.put("auto", true) }
             list.add(entry)
             save(ctx, list)
         }
-        if (entry.has("amount")) askMemo(ctx, entry)
+        if (entry.has("amount")) askMemo(ctx, entry, auto = entry.optString("memo").takeIf { it.isNotBlank() })
         checkGap(ctx, entry)
     }
 
@@ -202,7 +234,7 @@ object Money {
     private fun builder(ctx: Context, ch: String): Notification.Builder =
         if (Build.VERSION.SDK_INT >= 26) Notification.Builder(ctx, ch) else @Suppress("DEPRECATION") Notification.Builder(ctx)
 
-    fun askMemo(ctx: Context, e: JSONObject) {
+    fun askMemo(ctx: Context, e: JSONObject, auto: String? = null) {
         channels(ctx)
         val id = e.getString("id")
         val nid = id.hashCode()
@@ -212,21 +244,21 @@ object Money {
         val memoPi = PendingIntent.getBroadcast(ctx, nid, memoIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))
         // 최근에 쓴 메모를 알림에서 바로 고를 수 있게 (직접 입력도 가능)
-        val recent = all(ctx).sortedByDescending { it.optLong("time") }
-            .map { it.optString("memo") }.filter { it.isNotBlank() }.distinct().take(5)
+        val recent = (quick(ctx) + all(ctx).sortedByDescending { it.optLong("time") }
+            .map { it.optString("memo") }.filter { it.isNotBlank() }).distinct().take(5)
         val input = RemoteInput.Builder(INPUT_KEY).setLabel(if (inn) "무슨 돈이에요?" else "어디에 썼어요?")
             .apply { if (recent.isNotEmpty()) setChoices(recent.toTypedArray<CharSequence>()) }
             .setAllowFreeFormInput(true)
             .build()
-        val memoAction = Notification.Action.Builder(null, "메모", memoPi).addRemoteInput(input).build()
+        val memoAction = Notification.Action.Builder(null, if (auto != null) "바꾸기" else "메모", memoPi).addRemoteInput(input).build()
         val laterPi = PendingIntent.getBroadcast(ctx, nid + 1,
             Intent(ctx, MoneyReceiver::class.java).setAction(ACTION_LATER).putExtra("nid", nid),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val laterAction = Notification.Action.Builder(null, "나중에", laterPi).build()
+        val laterAction = Notification.Action.Builder(null, if (auto != null) "좋아요" else "나중에", laterPi).build()
         val n = builder(ctx, CH)
             .setSmallIcon(android.R.drawable.ic_menu_edit)
             .setContentTitle(title)
-            .setContentText(if (inn) "들어온 돈이에요. 메모를 남겨 주세요" else "메모를 남겨 주세요")
+            .setContentText(auto?.let { "자동 메모: $it" } ?: if (inn) "들어온 돈이에요. 메모를 남겨 주세요" else "메모를 남겨 주세요")
             .setContentIntent(openKuvis(ctx))
             .addAction(memoAction)
             .addAction(laterAction)

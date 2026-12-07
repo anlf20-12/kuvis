@@ -7,7 +7,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.Editable
@@ -15,6 +14,7 @@ import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -31,31 +31,40 @@ import java.util.Locale
 
 /**
  * 돈 메모: 알림 도우미가 받아 둔 KB 입출금 내역 + 직접 넣은 내역(현금 등)을 보고 메모를 남기는 화면.
- * KB 내역·메모는 도우미 앱 안에, 직접 넣은 내역은 쿠비스 안(money_manual)에 저장.
+ * KB 내역·메모·빠른 메모·고정 메모는 도우미 앱 안에, 직접 넣은 내역은 쿠비스 안(money_manual)에 저장.
+ *
+ * 맡은 돈(group): 청소년부처럼 남의 돈으로 먼저 쓰거나 먼저 받은 돈. 합계에서 빠지고
+ * 묶음마다 (들어온 돈 − 나간 돈)으로 받을 돈 / 남은 돈 / 정산 끝을 보여 준다. 순서 상관없음.
  */
 class MoneyActivity : Activity() {
 
     companion object {
         private const val PREF = "money_manual"
+        private const val NEED_HELPER = 3
         fun open(ctx: Context) {
             ctx.startActivity(Intent(ctx, MoneyActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     }
 
-    private enum class Filter(val label: String) { ALL("전체"), EMPTY("메모 없음"), IN("입금만"), OUT("출금만") }
+    private enum class Filter(val label: String) { ALL("전체"), EMPTY("메모 없음"), IN("입금만"), OUT("출금만"), GROUP("맡은 돈") }
 
     private lateinit var box: LinearLayout
     private lateinit var chips: LinearLayout
     private lateinit var listBox: LinearLayout
     private var filter = Filter.ALL
+    private var groupFilter: String? = null
     private var query = ""
     private var items: List<JSONObject> = emptyList()
+    private var quick: List<String> = emptyList()
+    private var rules = JSONObject()
+    private var helperOk = false
     private val wonFmt = DecimalFormat("#,###")
     private val dayFmt = SimpleDateFormat("M월 d일 (E)", Locale.KOREAN)
     private val timeFmt = SimpleDateFormat("a h:mm", Locale.KOREAN)
 
     private val red = Color.parseColor("#F87171")
     private val dash = Color.parseColor("#FBBF24")
+    private val violet = Color.parseColor("#A78BFA")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,7 +84,7 @@ class MoneyActivity : Activity() {
         load()
     }
 
-    // ------------------------------------------------------------------ 읽기
+    // ------------------------------------------------------------------ 읽기 · 저장
     private fun manual(): MutableList<JSONObject> {
         val a = try { JSONArray(getSharedPreferences(PREF, MODE_PRIVATE).getString("list", "[]")) } catch (_: Exception) { JSONArray() }
         return MutableList(a.length()) { a.getJSONObject(it) }
@@ -86,26 +95,57 @@ class MoneyActivity : Activity() {
         getSharedPreferences(PREF, MODE_PRIVATE).edit().putString("list", a.toString()).apply()
     }
 
+    /** 내역 일부 고치기 (null 값은 지움) — 직접 넣은 건 쿠비스 안, KB 건 도우미 */
+    private fun patch(e: JSONObject, p: JSONObject): Boolean {
+        if (e.optBoolean("manual")) {
+            val l = manual()
+            val m = l.firstOrNull { it.optString("id") == e.optString("id") } ?: return false
+            for (k in p.keys()) { if (p.isNull(k)) m.remove(k) else m.put(k, p.get(k)) }
+            saveManual(l); return true
+        }
+        return NotifyHelper.moneyPatch(this, e.optString("id"), p.toString())
+    }
+
     private fun load() {
         val v = NotifyHelper.version(this)
         var helperErr: String? = null
-        val kb: List<JSONObject> = if (v >= 2) try {
+        val kb: List<JSONObject> = if (v >= NEED_HELPER) try {
             val a = JSONArray(NotifyHelper.moneyList(this)); List(a.length()) { a.getJSONObject(it) }
         } catch (e: Exception) { helperErr = e.message ?: e.toString(); emptyList() } else emptyList()
+        helperOk = v >= NEED_HELPER && helperErr == null
+        if (helperOk) {
+            quick = try { val a = JSONArray(NotifyHelper.moneyQuick(this)); List(a.length()) { a.getString(it) } } catch (_: Exception) { emptyList() }
+            rules = try { JSONObject(NotifyHelper.moneyRules(this)) } catch (_: Exception) { JSONObject() }
+        }
         items = (kb + manual()).sortedByDescending { it.optLong("time") }
         draw(v, helperErr)
+    }
+
+    private fun group(e: JSONObject): String? = e.optString("group").takeIf { it.isNotBlank() }
+    private fun signed(e: JSONObject): Long = e.optLong("amount") * (if (e.optString("dir") == "in") 1 else -1)
+
+    /** 묶음별 (들어온 − 나간) */
+    private fun groups(): Map<String, Long> {
+        val m = LinkedHashMap<String, Long>()
+        items.filter { it.has("amount") }.sortedByDescending { it.optLong("time") }.forEach { e ->
+            group(e)?.let { g -> m[g] = (m[g] ?: 0L) + signed(e) }
+        }
+        return m
     }
 
     // ------------------------------------------------------------------ 화면
     private fun draw(helperVersion: Int, helperErr: String?) {
         box.removeAllViews()
 
-        // 제목 줄: ₩ 돈 메모 ··· + 직접 추가
+        // 제목 줄
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         top.addView(txt("₩", 20f, C.bg, bold = true, gravity = Gravity.CENTER).apply {
-            background = rounded(Color.parseColor("#FBBF24"), dpf(12f))
+            background = rounded(dash, dpf(12f))
         }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(10) })
         top.addView(txt("돈 메모", 26f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
+        top.addView(txt("⚙", 20f, C.dim, gravity = Gravity.CENTER).apply {
+            setOnClickListener { manageMemos() }
+        }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(6) })
         top.addView(txt("+ 직접 추가", 14f, C.text, bold = true).apply {
             background = rounded(C.panel, dpf(18f), dp(1), C.line)
             setPadding(dp(14), dp(9), dp(14), dp(9))
@@ -114,11 +154,11 @@ class MoneyActivity : Activity() {
         box.addView(top, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
 
         // 도우미 상태 안내
-        if (helperVersion < 2 || helperErr != null) {
+        if (helperVersion < NEED_HELPER || helperErr != null) {
             val msg = when {
                 helperErr != null -> "KB 내역을 못 읽었어요. 도우미 앱에서 알림 접근이 켜져 있는지 확인해 주세요."
-                helperVersion == 0 -> "KB 알림을 자동으로 받으려면 '쿠비스 알림 도우미'가 필요해요."
-                else -> "'쿠비스 알림 도우미'를 새 버전으로 바꿔야 KB 내역이 들어와요."
+                helperVersion == 0 -> "KB 알림을 자동으로 받으려면 '쿠비스 알림 도우미'가 필요해요. 컴퓨터로 한 번 설치해야 해요."
+                else -> "'쿠비스 알림 도우미'를 새 버전으로 바꿔야 KB 내역·빠른 메모·고정 메모가 돼요."
             }
             box.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -134,12 +174,12 @@ class MoneyActivity : Activity() {
             }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
         }
 
-        // 이번 달 수입·지출
+        // 이번 달 수입·지출 (맡은 돈은 빼고)
         val cal = Calendar.getInstance()
         val month = cal.get(Calendar.MONTH); val year = cal.get(Calendar.YEAR)
         var inSum = 0L; var outSum = 0L
         for (e in items) {
-            if (!e.has("amount")) continue
+            if (!e.has("amount") || group(e) != null) continue
             cal.timeInMillis = e.optLong("time")
             if (cal.get(Calendar.MONTH) != month || cal.get(Calendar.YEAR) != year) continue
             if (e.optString("dir") == "in") inSum += e.getLong("amount") else outSum += e.getLong("amount")
@@ -151,6 +191,28 @@ class MoneyActivity : Activity() {
         sum.addView(stat("${month + 1}월 수입", "+" + won(inSum), C.green), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
         sum.addView(stat("${month + 1}월 지출", "−" + won(outSum), red), LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(5) })
         box.addView(sum, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+
+        // 맡은 돈 묶음 (정산 끝난 것은 숨김)
+        val open = groups().filter { it.value != 0L }
+        if (open.isNotEmpty()) {
+            val gb = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded(C.panel, dpf(18f)); setPadding(dp(14), dp(12), dp(14), dp(8))
+            }
+            gb.addView(txt("맡은 돈", 13f, C.dim, bold = true).apply { setPadding(0, 0, 0, dp(4)) })
+            for ((g, net) in open) {
+                val r = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(6), 0, dp(6))
+                    setOnClickListener { filter = Filter.GROUP; groupFilter = g; drawList() }
+                }
+                r.addView(txt(g, 16f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
+                r.addView(txt(if (net < 0) "받을 돈 " + won(-net) else "남은 돈 " + won(net), 16f,
+                    if (net < 0) dash else violet, bold = true))
+                gb.addView(r)
+            }
+            box.addView(gb, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+        }
 
         // 빠진 내역 경고
         val gaps = items.count { it.optBoolean("gap") }
@@ -176,7 +238,6 @@ class MoneyActivity : Activity() {
         }
         box.addView(search, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
 
-        // 필터
         chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         box.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) },
             LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
@@ -190,8 +251,12 @@ class MoneyActivity : Activity() {
         val empty = items.count { it.has("amount") && it.optString("memo").isBlank() }
         chips.removeAllViews()
         for (f in Filter.values()) {
-            val label = if (f == Filter.EMPTY && empty > 0) "${f.label} $empty" else f.label
-            chips.addView(chip(label, filter == f) { filter = f; drawList() })
+            val label = when {
+                f == Filter.EMPTY && empty > 0 -> "${f.label} $empty"
+                f == Filter.GROUP && filter == f && groupFilter != null -> groupFilter!!
+                else -> f.label
+            }
+            chips.addView(chip(label, filter == f) { filter = f; if (f != Filter.GROUP) groupFilter = null; drawList() })
         }
 
         listBox.removeAllViews()
@@ -206,9 +271,11 @@ class MoneyActivity : Activity() {
                 Filter.EMPTY -> e.has("amount") && e.optString("memo").isBlank()
                 Filter.IN -> e.has("amount") && e.optString("dir") == "in"
                 Filter.OUT -> e.has("amount") && e.optString("dir") != "in"
+                Filter.GROUP -> group(e) != null && (groupFilter == null || group(e) == groupFilter)
             }
         }.filter { e ->
-            q.isEmpty() || (e.optString("memo") + e.optString("place") + e.optString("raw")).replace(" ", "").lowercase().contains(q)
+            q.isEmpty() || (e.optString("memo") + e.optString("place") + e.optString("group") + e.optString("raw"))
+                .replace(" ", "").lowercase().contains(q)
         }
         if (shown.isEmpty()) {
             listBox.addView(txt(if (filter == Filter.EMPTY && q.isEmpty()) "모든 내역에 메모가 있어요 ✓" else "맞는 내역이 없어요.", 15f, C.dim).apply { setPadding(0, dp(24), 0, 0) })
@@ -226,25 +293,29 @@ class MoneyActivity : Activity() {
         }
     }
 
+    private fun tag(text: String, color: Int): TextView = txt(text, 12f, color, bold = true).apply {
+        background = rounded(Color.argb(40, Color.red(color), Color.green(color), Color.blue(color)), dpf(8f))
+        setPadding(dp(8), dp(3), dp(8), dp(3))
+    }
+
     private fun row(e: JSONObject, time: String): View {
         val parsed = e.has("amount")
         val inn = e.optString("dir") == "in"
         val memo = e.optString("memo")
+        val g = group(e)
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(C.panel, dpf(18f), if (e.optBoolean("gap")) dp(1) else 0, red)
             setPadding(dp(16), dp(14), dp(16), dp(14))
         }
-        // 1줄: [출금] 시간 ········ 금액
+        // 1줄: [출금] [맡은 돈] 시간 ········ 금액
         val l1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val tagText = when { !parsed -> "확인 필요"; e.optBoolean("manual") -> if (inn) "현금 입금" else "현금"; inn -> "입금"; else -> "출금" }
-        val tagColor = when { !parsed -> dash; inn -> C.green; else -> red }
-        l1.addView(txt(tagText, 12f, tagColor, bold = true).apply {
-            background = rounded(Color.argb(40, Color.red(tagColor), Color.green(tagColor), Color.blue(tagColor)), dpf(8f))
-            setPadding(dp(8), dp(3), dp(8), dp(3))
-        })
-        l1.addView(txt(time, 13f, C.dim).apply { setPadding(dp(8), 0, 0, 0) }, LinearLayout.LayoutParams(0, -2, 1f))
-        if (parsed) l1.addView(txt((if (inn) "+" else "−") + won(e.getLong("amount")), 19f, if (inn) C.green else C.text, bold = true))
+        l1.addView(tag(tagText, when { !parsed -> dash; inn -> C.green; else -> red }))
+        if (g != null) l1.addView(tag(g, violet), LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
+        l1.addView(txt(time, 13f, C.dim).apply { setPadding(dp(8), 0, 0, 0); maxLines = 1 }, LinearLayout.LayoutParams(0, -2, 1f))
+        if (parsed) l1.addView(txt((if (inn) "+" else "−") + won(e.getLong("amount")), 19f,
+            when { g != null -> violet; inn -> C.green; else -> C.text }, bold = true))
         card.addView(l1)
 
         // 2줄: 사용처 ········ 잔액
@@ -258,7 +329,6 @@ class MoneyActivity : Activity() {
             card.addView(txt(e.optString("raw"), 13f, C.dim).apply { setPadding(0, dp(8), 0, 0) })
             card.addView(txt("길게 눌러 원본을 복사해 Claude에게 보여 주세요", 12f, dash).apply { setPadding(0, dp(6), 0, 0) })
         } else if (memo.isBlank()) {
-            // 점선 큰 버튼
             card.addView(txt("+ 메모 남기기", 15f, dash, bold = true, gravity = Gravity.CENTER).apply {
                 background = GradientDrawable().apply {
                     setColor(Color.argb(18, 251, 191, 36)); cornerRadius = dpf(14f)
@@ -268,9 +338,13 @@ class MoneyActivity : Activity() {
                 setOnClickListener { editMemo(e) }
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         } else {
-            card.addView(txt("✎ $memo", 15f, C.text).apply {
+            val m = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 background = rounded(C.bg, dpf(12f)); setPadding(dp(12), dp(10), dp(12), dp(10))
-            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+            }
+            m.addView(txt("✎ $memo", 15f, C.text), LinearLayout.LayoutParams(0, -2, 1f))
+            if (e.optBoolean("auto")) m.addView(txt("자동", 11f, C.dim))
+            card.addView(m, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         }
         card.setOnClickListener { if (parsed) editMemo(e) else rowMenu(e) }
         card.setOnLongClickListener { rowMenu(e); true }
@@ -285,7 +359,8 @@ class MoneyActivity : Activity() {
     }
 
     // ------------------------------------------------------------------ 메모 쓰기
-    private fun recentMemos() = items.map { it.optString("memo") }.filter { it.isNotBlank() }.distinct().take(8)
+    private fun memoChoices(): List<String> =
+        (quick + items.map { it.optString("memo") }.filter { it.isNotBlank() }).distinct().take(12)
 
     private fun memoField(hintText: String, initial: String, wrap: LinearLayout): EditText {
         val et = EditText(this).apply {
@@ -293,10 +368,10 @@ class MoneyActivity : Activity() {
             hint = hintText; inputType = InputType.TYPE_CLASS_TEXT
         }
         wrap.addView(et)
-        val recent = recentMemos()
-        if (recent.isNotEmpty()) {
+        val choices = memoChoices()
+        if (choices.isNotEmpty()) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            recent.forEach { m -> row.addView(chip(m, false) { et.setText(m); et.setSelection(m.length) }) }
+            choices.forEach { m -> row.addView(chip(m, false) { et.setText(m); et.setSelection(m.length) }) }
             wrap.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) },
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         }
@@ -305,24 +380,124 @@ class MoneyActivity : Activity() {
 
     private fun editMemo(e: JSONObject) {
         val inn = e.optString("dir") == "in"
+        val place = e.optString("place")
+        val ruleKey = "$place|${if (inn) "in" else "out"}"
         val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
         val et = memoField(if (inn) "무슨 돈이에요?" else "어디에 썼어요?", e.optString("memo"), wrap)
-        val title = (if (inn) "+" else "−") + won(e.getLong("amount")) +
-            (e.optString("place").takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
+
+        // 고정 메모
+        val fixed = if (place.isNotBlank() && helperOk && !e.optBoolean("manual")) CheckBox(this).apply {
+            text = "'$place' ${if (inn) "입금" else "출금"}은 앞으로 늘 이 메모"
+            isChecked = rules.optString(ruleKey).isNotBlank()
+        }.also { wrap.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }) } else null
+
+        // 맡은 돈
+        val groupCb = CheckBox(this).apply {
+            text = if (inn) "맡은 돈이에요 (청소년부 돈 받음·돌려받음 등)" else "맡은 돈이에요 (먼저 쓰고 돌려받을 돈 등)"
+            isChecked = group(e) != null
+        }
+        wrap.addView(groupCb)
+        var groupName: String? = group(e)
+        val groupPick = txt("", 14f, violet, bold = true).apply { setPadding(dp(32), 0, 0, dp(4)) }
+        fun paintGroup() {
+            groupPick.visibility = if (groupCb.isChecked) View.VISIBLE else View.GONE
+            groupPick.text = "묶음: ${groupName ?: "고르기"} ›"
+        }
+        groupPick.setOnClickListener { pickGroup(groupName) { groupName = it; paintGroup() } }
+        groupCb.setOnCheckedChangeListener { _, on ->
+            if (on && groupName == null) pickGroup(null) { groupName = it; paintGroup() }
+            paintGroup()
+        }
+        wrap.addView(groupPick)
+        paintGroup()
+
+        val title = (if (inn) "+" else "−") + won(e.getLong("amount")) + (place.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(title)
-            .setView(wrap)
-            .setPositiveButton("저장") { _, _ -> setMemo(e, et.text.toString().trim()) }
+            .setView(ScrollView(this).apply { addView(wrap) })
+            .setPositiveButton("저장") { _, _ ->
+                val memo = et.text.toString().trim()
+                val p = JSONObject().put("memo", memo).put("auto", JSONObject.NULL)
+                p.put("group", if (groupCb.isChecked && groupName != null) groupName else JSONObject.NULL)
+                if (!patch(e, p)) Toast.makeText(this, "저장하지 못했어요.", Toast.LENGTH_SHORT).show()
+                if (fixed != null) {
+                    if (fixed.isChecked && memo.isNotBlank()) rules.put(ruleKey, memo) else rules.remove(ruleKey)
+                    NotifyHelper.moneyRules(this, rules.toString())
+                }
+                load()
+            }
             .setNegativeButton("취소", null)
             .show()
         et.requestFocus()
     }
 
-    private fun setMemo(e: JSONObject, memo: String) {
-        if (e.optBoolean("manual")) {
-            val l = manual(); l.firstOrNull { it.optString("id") == e.optString("id") }?.put("memo", memo); saveManual(l); load()
-        } else if (NotifyHelper.moneyMemo(this, e.optString("id"), memo)) load()
-        else Toast.makeText(this, "저장하지 못했어요.", Toast.LENGTH_SHORT).show()
+    /** 맡은 돈 묶음 고르기 (있는 것 + 새로 만들기) */
+    private fun pickGroup(current: String?, done: (String) -> Unit) {
+        val names = (items.mapNotNull { group(it) } + listOfNotNull(current)).distinct()
+        val opts = names + "+ 새 묶음"
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("어느 묶음이에요?")
+            .setItems(opts.toTypedArray()) { _, w ->
+                if (w < names.size) done(names[w])
+                else {
+                    val et = EditText(this).apply { hint = "예: 청소년부"; inputType = InputType.TYPE_CLASS_TEXT }
+                    AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                        .setTitle("새 묶음 이름")
+                        .setView(LinearLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(et, LinearLayout.LayoutParams(-1, -2)) })
+                        .setPositiveButton("만들기") { _, _ -> et.text.toString().trim().takeIf { it.isNotBlank() }?.let(done) }
+                        .setNegativeButton("취소", null).show()
+                }
+            }.show()
+    }
+
+    // ------------------------------------------------------------------ 빠른 메모 · 고정 메모 관리
+    private fun manageMemos() {
+        if (!helperOk) { Toast.makeText(this, "알림 도우미를 설치한 뒤에 쓸 수 있어요.", Toast.LENGTH_LONG).show(); return }
+        val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), dp(8)) }
+        lateinit var dlg: AlertDialog
+        fun redraw() {
+            wrap.removeAllViews()
+            wrap.addView(txt("빠른 메모", 15f, C.text, bold = true))
+            wrap.addView(txt("알림에서 '메모'를 누를 때와 메모 창에서 먼저 떠요. 누르면 지워요.", 12f, C.dim).apply { setPadding(0, dp(2), 0, dp(6)) })
+            quick.forEachIndexed { i, m ->
+                wrap.addView(txt("✕  $m", 15f, C.text).apply {
+                    setPadding(0, dp(8), 0, dp(8))
+                    setOnClickListener {
+                        quick = quick.toMutableList().apply { removeAt(i) }
+                        NotifyHelper.moneyQuick(this@MoneyActivity, JSONArray(quick).toString()); redraw()
+                    }
+                })
+            }
+            val add = EditText(this).apply { hint = "새 빠른 메모 (예: 청소년부 간식)"; inputType = InputType.TYPE_CLASS_TEXT }
+            wrap.addView(add)
+            wrap.addView(txt("+ 추가", 14f, C.accent, bold = true).apply {
+                setPadding(0, dp(6), 0, dp(14))
+                setOnClickListener {
+                    val m = add.text.toString().trim()
+                    if (m.isNotBlank() && m !in quick) {
+                        quick = quick + m
+                        NotifyHelper.moneyQuick(this@MoneyActivity, JSONArray(quick).toString()); redraw()
+                    }
+                }
+            })
+            wrap.addView(txt("고정 메모", 15f, C.text, bold = true))
+            wrap.addView(txt("같은 사람·가게는 이 메모가 자동으로 붙어요. 따로 정하지 않아도 같은 메모가 3번 이어지면 자동으로 붙어요. 누르면 지워요.", 12f, C.dim).apply { setPadding(0, dp(2), 0, dp(6)) })
+            val keys = rules.keys().asSequence().toList()
+            if (keys.isEmpty()) wrap.addView(txt("아직 없어요. 메모 창에서 '앞으로 늘 이 메모'를 체크하면 생겨요.", 13f, C.dim))
+            keys.forEach { k ->
+                val (who, d) = k.split("|").let { (it.getOrNull(0) ?: "") to (it.getOrNull(1) ?: "") }
+                wrap.addView(txt("✕  $who ${if (d == "in") "입금" else "출금"} → ${rules.optString(k)}", 15f, C.text).apply {
+                    setPadding(0, dp(8), 0, dp(8))
+                    setOnClickListener { rules.remove(k); NotifyHelper.moneyRules(this@MoneyActivity, rules.toString()); redraw() }
+                })
+            }
+        }
+        redraw()
+        dlg = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("빠른 메모 · 고정 메모")
+            .setView(ScrollView(this).apply { addView(wrap) })
+            .setPositiveButton("닫기") { _, _ -> load() }
+            .show()
     }
 
     // ------------------------------------------------------------------ 직접 추가 (현금 등)
@@ -349,7 +524,7 @@ class MoneyActivity : Activity() {
         val memoEt = memoField("메모", "", wrap)
         val dlg = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("직접 내역 추가")
-            .setView(wrap)
+            .setView(ScrollView(this).apply { addView(wrap) })
             .setPositiveButton("추가", null)
             .setNegativeButton("취소", null)
             .show()

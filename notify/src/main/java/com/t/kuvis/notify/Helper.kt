@@ -67,13 +67,16 @@ class HelperProvider : ContentProvider() {
                 "status" -> {
                     out.putBoolean("enabled", HelperListener.enabled(ctx))
                     out.putBoolean("connected", HelperListener.instance != null)
-                    out.putInt("version", 2)
+                    out.putInt("version", 3)
                 }
                 "list" -> out.putString("text", Notifs.read(ctx, arg ?: ""))
                 "reply" -> out.putString("text", Notifs.reply(ctx, extras?.getInt("index") ?: 0, extras?.getString("message") ?: ""))
                 "money_list" -> out.putString("text", Money.listJson(ctx))
                 "money_memo" -> out.putBoolean("ok", Money.setMemo(ctx, extras?.getString("id") ?: "", extras?.getString("memo") ?: ""))
                 "money_delete" -> out.putBoolean("ok", Money.delete(ctx, extras?.getString("id") ?: ""))
+                "money_patch" -> out.putBoolean("ok", Money.patch(ctx, extras?.getString("id") ?: "", extras?.getString("json") ?: "{}"))
+                "money_quick" -> { extras?.getString("json")?.let { Money.setQuick(ctx, it) }; out.putString("text", Money.quickJson(ctx)) }
+                "money_rules" -> { extras?.getString("json")?.let { Money.setRules(ctx, it) }; out.putString("text", Money.rulesJson(ctx)) }
                 else -> out.putString("error", "모르는 요청: $method")
             }
         } catch (e: Exception) {
