@@ -213,9 +213,11 @@ object Money {
             .replace(Regex("\\d{1,2}월\\s*\\d{1,2}일"), " ")
             .replace(Regex("\\(\\s*\\d+\\s*\\)"), " ")  // (1234) 같은 카드 끝번호
 
+        // '입출금통장'의 '출금' 때문에 입금을 출금으로 보지 않게 빼고 봄
+        val sd = s.replace("입출금", " ")
         val dir = when {
-            Regex("취소").containsMatchIn(s) -> "in"
-            Regex("입금").containsMatchIn(s) && !Regex("출금").containsMatchIn(s) -> "in"
+            Regex("취소").containsMatchIn(sd) -> "in"
+            Regex("입금").containsMatchIn(sd) && !Regex("출금").containsMatchIn(sd) -> "in"
             else -> "out"
         }
 
@@ -232,7 +234,14 @@ object Money {
             .replace(Regex("(?<!\\S)\\d+(?!\\S)"), " ")
             .lines().map { it.trim().replace(Regex("\\s+"), " ") }.filter { it.length >= 2 }
             .firstOrNull()?.take(24) ?: ""
-        return Parsed(amount, dir, balance, place)
+        // 카카오뱅크: "입출금통장(0938) → 빚진자들선교회(DSM)" — 출금은 화살표 오른쪽, 입금은 왼쪽이 상대
+        var who = place
+        Regex("^(.*?)\\s*(?:→|->|➔)\\s*(.*)$", RegexOption.MULTILINE).find(raw)?.let { m ->
+            val side = (if (dir == "in") m.groupValues[1] else m.groupValues[2])
+                .replace(Regex("\\(\\s*\\d+\\s*\\)"), "").replace(Regex("(…|\\.\\.\\.)$"), "").trim()
+            if (side.length >= 2) who = side.take(24)
+        }
+        return Parsed(amount, dir, balance, who)
     }
 
     private fun num(s: String): Long? = s.replace(",", "").toLongOrNull()
