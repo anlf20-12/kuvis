@@ -33,6 +33,23 @@ object Money {
 
     /** KB 앱들 (스타뱅킹, 국민카드, KB Pay 등) */
     fun isKb(pkg: String) = pkg.startsWith("com.kbstar") || pkg.startsWith("com.kbcard")
+    fun isKakao(pkg: String) = pkg.startsWith("com.kakaobank")
+
+    /** 등록한 통장(카카오뱅크 등): [{id, name, match}] — match는 알림에서 찾을 글자(끝번호·통장 이름), 쉼표로 여러 개 */
+    fun accountsJson(ctx: Context): String = prefs(ctx).getString("accounts", "[]") ?: "[]"
+    fun setAccounts(ctx: Context, json: String) { prefs(ctx).edit().putString("accounts", JSONArray(json).toString()).apply() }
+
+    /** 알림 글자에 맞는 통장 (없으면 null = 내 통장이 아님 → 저장 안 함) */
+    private fun matchAccount(ctx: Context, raw: String): JSONObject? {
+        val a = try { JSONArray(accountsJson(ctx)) } catch (_: Exception) { return null }
+        val flat = raw.replace(" ", "")
+        for (i in 0 until a.length()) {
+            val acc = a.getJSONObject(i)
+            val keys = acc.optString("match").split(",").map { it.trim().replace(" ", "") }.filter { it.length >= 2 }
+            if (keys.any { flat.contains(it) }) return acc
+        }
+        return null
+    }
 
     private val lock = Any()
 
@@ -54,14 +71,16 @@ object Money {
     /** 쿠비스에 넘길 목록: 최신순, 잔액이 안 맞는 곳은 gap=true */
     fun listJson(ctx: Context): String = synchronized(lock) {
         val list = all(ctx).sortedBy { it.optLong("time") }
-        var prevBal: Long? = null
+        val prevBal = HashMap<String, Long>()   // 통장별 마지막 잔액
         for (e in list) {
             e.remove("gap")
             if (!e.has("amount")) continue
+            val acct = e.optString("acct", "kb")
             val bal = if (e.has("balance")) e.getLong("balance") else null
             val signed = e.getLong("amount") * (if (e.optString("dir") == "in") 1 else -1)
-            if (bal != null && prevBal != null && prevBal + signed != bal) e.put("gap", true)
-            if (bal != null) prevBal = bal
+            val prev = prevBal[acct]
+            if (bal != null && prev != null && prev + signed != bal) e.put("gap", true)
+            if (bal != null) prevBal[acct] = bal
         }
         JSONArray().apply { list.reversed().forEach { put(it) } }.toString()
     }
@@ -114,7 +133,8 @@ object Money {
 
     // ---------------------------------------------------------------- 알림 받기
     fun onPosted(ctx: Context, sbn: StatusBarNotification) {
-        if (!isKb(sbn.packageName)) return
+        val kakao = isKakao(sbn.packageName)
+        if (!isKb(sbn.packageName) && !kakao) return
         val n = sbn.notification
         if ((n.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
         val e = n.extras
@@ -125,6 +145,9 @@ object Money {
         if (raw.isEmpty()) return
         // 돈 얘기가 아닌 알림(광고·로그인 등)은 건너뜀
         if (!Regex("입금|출금|승인|결제|이체|지급|취소|잔액").containsMatchIn(raw)) return
+        // 카카오뱅크는 등록한 통장(예: 군디)만. 다른 카카오뱅크 계좌 알림은 건너뜀
+        val account = if (kakao) (matchAccount(ctx, raw) ?: return) else null
+        val acct = account?.optString("id") ?: "kb"
 
         val entry: JSONObject
         synchronized(lock) {
@@ -140,7 +163,7 @@ object Money {
             // 같은 거래가 다른 KB 앱에서 또 온 경우(예: 스타뱅킹 + KB Pay) → 하나로 합침
             if (p.amount != null) {
                 val dup = list.firstOrNull {
-                    it.optString("pkg") != sbn.packageName && it.has("amount") &&
+                    it.optString("pkg") != sbn.packageName && it.optString("acct", "kb") == acct && it.has("amount") &&
                         it.getLong("amount") == p.amount && it.optString("dir") == p.dir &&
                         abs(it.optLong("time") - time) < 180_000
                 }
@@ -153,6 +176,8 @@ object Money {
                 put("id", "$time-${key.takeLast(6)}")
                 put("time", time)
                 put("pkg", sbn.packageName)
+                put("acct", acct)
+                account?.let { put("acctName", it.optString("name")) }
                 put("raw", raw)
                 put("memo", "")
                 p.amount?.let { put("amount", it) }
@@ -239,7 +264,7 @@ object Money {
         val id = e.getString("id")
         val nid = id.hashCode()
         val inn = e.optString("dir") == "in"
-        val title = (if (inn) "+" else "−") + won(e.getLong("amount")) + (e.optString("place").takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
+        val title = (e.optString("acctName").takeIf { it.isNotBlank() }?.let { "[$it] " } ?: "") + (if (inn) "+" else "−") + won(e.getLong("amount")) + (e.optString("place").takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
         val memoIntent = Intent(ctx, MoneyReceiver::class.java).setAction(ACTION_MEMO).putExtra("id", id).putExtra("nid", nid)
         val memoPi = PendingIntent.getBroadcast(ctx, nid, memoIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))

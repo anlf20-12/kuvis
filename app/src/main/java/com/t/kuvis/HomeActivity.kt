@@ -248,6 +248,7 @@ class HomeActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
         }
         Backup.autoDaily(this)
+        MoneyBills.remind(this)  // 꼭 보낼 돈: 마감이 가깝거나 지났으면 하루 한 번 알림
         val mp = Prefs(this).p
         if (mp.contains("ghToken")) mp.edit().remove("ghToken").remove("lastMemPull").apply()   // 기억장 빼면서 저장해 둔 토큰도 지움
         if (mp.getBoolean("crashedLastTime", false)) {

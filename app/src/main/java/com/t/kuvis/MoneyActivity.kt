@@ -40,7 +40,7 @@ class MoneyActivity : Activity() {
 
     companion object {
         private const val PREF = "money_manual"
-        private const val NEED_HELPER = 3
+        private const val NEED_HELPER = 4
         fun open(ctx: Context) {
             ctx.startActivity(Intent(ctx, MoneyActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
@@ -54,7 +54,9 @@ class MoneyActivity : Activity() {
     private var filter = Filter.ALL
     private var groupFilter: String? = null
     private var query = ""
-    private var items: List<JSONObject> = emptyList()
+    private var items: List<JSONObject> = emptyList()      // 지금 고른 통장 것만
+    private var allItems: List<JSONObject> = emptyList()   // 모든 통장
+    private var acct = "kb"                                // 지금 보는 통장 (kb 또는 등록한 통장 id)
     private var quick: List<String> = emptyList()
     private var rules = JSONObject()
     private var helperOk = false
@@ -117,7 +119,14 @@ class MoneyActivity : Activity() {
             quick = try { val a = JSONArray(NotifyHelper.moneyQuick(this)); List(a.length()) { a.getString(it) } } catch (_: Exception) { emptyList() }
             rules = try { JSONObject(NotifyHelper.moneyRules(this)) } catch (_: Exception) { JSONObject() }
         }
-        items = (kb + manual()).sortedByDescending { it.optLong("time") }
+        if (helperOk) {
+            val a = JSONArray(); MoneyBills.accounts(this).forEach { a.put(it) }
+            NotifyHelper.moneyAccounts(this, a.toString())
+        }
+        acct = getSharedPreferences(PREF, MODE_PRIVATE).getString("curAcct", "kb") ?: "kb"
+        if (acct != "kb" && MoneyBills.accounts(this).none { it.optString("id") == acct }) acct = "kb"
+        allItems = (kb + manual()).sortedByDescending { it.optLong("time") }
+        items = allItems.filter { it.optString("acct", "kb") == acct }
         draw(v, helperErr)
     }
 
@@ -151,7 +160,20 @@ class MoneyActivity : Activity() {
             setPadding(dp(14), dp(9), dp(14), dp(9))
             setOnClickListener { addManual() }
         })
-        box.addView(top, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+        box.addView(top, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
+        // 통장 고르기: KB · 군디 · + 통장 (완전히 따로 봄)
+        val accRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val accs = MoneyBills.accounts(this)
+        accRow.addView(chip("KB", acct == "kb") { switchAcct("kb") })
+        accs.forEach { a ->
+            accRow.addView(chip(a.optString("name"), acct == a.optString("id")) { switchAcct(a.optString("id")) }.apply {
+                setOnLongClickListener { editAccount(a); true }
+            })
+        }
+        accRow.addView(chip("+ 통장", false) { editAccount(null) })
+        box.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(accRow) },
+            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
 
         // 도우미 상태 안내
         if (helperVersion < NEED_HELPER || helperErr != null) {
@@ -191,6 +213,8 @@ class MoneyActivity : Activity() {
         sum.addView(stat("${month + 1}월 수입", "+" + won(inSum), C.green), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
         sum.addView(stat("${month + 1}월 지출", "−" + won(outSum), red), LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(5) })
         box.addView(sum, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+
+        drawBills()
 
         // 맡은 돈 묶음 (정산 끝난 것은 숨김)
         val open = groups().filter { it.value != 0L }
@@ -537,7 +561,7 @@ class MoneyActivity : Activity() {
                 put("id", "m$now"); put("time", now); put("manual", true)
                 put("amount", amount); put("dir", if (inn) "in" else "out")
                 put("place", placeEt.text.toString().trim()); put("memo", memoEt.text.toString().trim())
-                put("raw", "직접 추가")
+                put("raw", "직접 추가"); put("acct", acct)
             })
             saveManual(l)
             dlg.dismiss(); load()
@@ -567,6 +591,144 @@ class MoneyActivity : Activity() {
                         .setNegativeButton("취소", null).show()
                 }
             }.show()
+    }
+
+    // ------------------------------------------------------------------ 통장
+    private fun switchAcct(id: String) {
+        getSharedPreferences(PREF, MODE_PRIVATE).edit().putString("curAcct", id).apply()
+        filter = Filter.ALL; groupFilter = null
+        load()
+    }
+
+    /** 통장 추가·고치기 (a == null이면 새로) */
+    private fun editAccount(a: JSONObject?) {
+        val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+        val nameEt = EditText(this).apply { hint = "통장 이름 (예: 군디)"; setText(a?.optString("name") ?: ""); inputType = InputType.TYPE_CLASS_TEXT }
+        val matchEt = EditText(this).apply {
+            hint = "계좌번호 끝자리 (예: 1234)"; setText(a?.optString("match") ?: ""); inputType = InputType.TYPE_CLASS_TEXT
+        }
+        wrap.addView(txt("은행: 카카오뱅크", 14f, C.dim))
+        wrap.addView(nameEt); wrap.addView(matchEt)
+        wrap.addView(txt("카카오뱅크 알림에 이 글자가 있는 것만 이 통장으로 받아요. 끝번호 대신 알림에 보이는 통장 이름을 넣어도 되고, 쉼표로 여러 개 넣을 수 있어요. 다른 카카오뱅크 계좌 알림은 받지 않아요.", 12f, C.dim).apply { setPadding(0, dp(6), 0, 0) })
+        val b = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(if (a == null) "통장 추가" else "통장 고치기")
+            .setView(ScrollView(this).apply { addView(wrap) })
+            .setPositiveButton("저장", null)
+            .setNegativeButton("취소", null)
+        if (a != null) b.setNeutralButton("지우기") { _, _ ->
+            AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setMessage("'${a.optString("name")}' 통장을 지울까요? 받아 둔 내역은 남아 있지만 보이지 않게 돼요.")
+                .setPositiveButton("지우기") { _, _ ->
+                    MoneyBills.saveAccounts(this, MoneyBills.accounts(this).filter { it.optString("id") != a.optString("id") })
+                    switchAcct("kb")
+                }.setNegativeButton("취소", null).show()
+        }
+        val dlg = b.show()
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val name = nameEt.text.toString().trim()
+            val match = matchEt.text.toString().trim()
+            if (name.isEmpty()) { nameEt.error = "이름을 넣어 주세요"; return@setOnClickListener }
+            if (match.replace(",", "").replace(" ", "").length < 2) { matchEt.error = "끝번호나 통장 이름을 넣어 주세요"; return@setOnClickListener }
+            val l = MoneyBills.accounts(this)
+            val id = a?.optString("id") ?: "acc${System.currentTimeMillis()}"
+            l.removeAll { it.optString("id") == id }
+            l.add(JSONObject().put("id", id).put("name", name).put("bank", "kakao").put("match", match))
+            MoneyBills.saveAccounts(this, l)
+            dlg.dismiss()
+            switchAcct(id)
+        }
+    }
+
+    // ------------------------------------------------------------------ 꼭 보낼 돈
+    private fun drawBills() {
+        val bills = MoneyBills.bills(this).filter { it.optString("acct") == acct }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(C.panel, dpf(18f)); setPadding(dp(14), dp(12), dp(14), dp(8))
+        }
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        head.addView(txt("꼭 보낼 돈", 13f, C.dim, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
+        head.addView(txt("+ 추가", 13f, C.accent, bold = true).apply { setPadding(dp(8), dp(2), 0, dp(2)); setOnClickListener { editBill(null) } })
+        card.addView(head)
+        if (bills.isEmpty()) {
+            card.addView(txt("매달 꼭 보내야 하는 돈을 넣어 두면, 안 보냈을 때 빨간색으로 알려 줘요.", 13f, C.dim).apply { setPadding(0, dp(6), 0, dp(6)) })
+        }
+        val order = listOf(MoneyBills.State.LATE, MoneyBills.State.SOON, MoneyBills.State.LATER, MoneyBills.State.PAID)
+        bills.map { it to MoneyBills.status(it, allItems) }.sortedBy { order.indexOf(it.second.state) }.forEach { (b, st) ->
+            val color = when (st.state) {
+                MoneyBills.State.PAID -> C.green; MoneyBills.State.LATE -> red
+                MoneyBills.State.SOON -> dash; MoneyBills.State.LATER -> C.dim
+            }
+            val r = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(9), dp(10), dp(9))
+                if (st.state == MoneyBills.State.LATE) background = rounded(Color.argb(40, 248, 113, 113), dpf(12f), dp(1), red)
+                setOnClickListener { billMenu(b, st) }
+            }
+            val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            left.addView(txt(b.optString("name"), 16f, if (st.state == MoneyBills.State.LATE) red else C.text, bold = true))
+            left.addView(txt(won(b.optLong("amount")) + " · 매달 ${b.optInt("day")}일" +
+                (b.optString("who").takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""), 12f, C.dim))
+            r.addView(left, LinearLayout.LayoutParams(0, -2, 1f))
+            r.addView(txt(st.label, 14f, color, bold = true))
+            card.addView(r, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        }
+        box.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+    }
+
+    private fun billMenu(b: JSONObject, st: MoneyBills.Status) {
+        val ym = MoneyBills.ymFmt.format(Date())
+        val manualPaid = b.optString("paid") == ym
+        val opts = mutableListOf<String>()
+        if (st.state != MoneyBills.State.PAID) opts.add("이번 달은 보냈어요")
+        if (manualPaid) opts.add("'보냈어요' 취소")
+        opts.add("고치기"); opts.add("지우기")
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(b.optString("name"))
+            .setItems(opts.toTypedArray()) { _, w ->
+                val l = MoneyBills.bills(this)
+                val m = l.firstOrNull { it.optString("id") == b.optString("id") } ?: return@setItems
+                when (opts[w]) {
+                    "이번 달은 보냈어요" -> { m.put("paid", ym); MoneyBills.saveBills(this, l); load() }
+                    "'보냈어요' 취소" -> { m.remove("paid"); MoneyBills.saveBills(this, l); load() }
+                    "고치기" -> editBill(b)
+                    "지우기" -> AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                        .setMessage("'${b.optString("name")}'을(를) 꼭 보낼 돈에서 지울까요?")
+                        .setPositiveButton("지우기") { _, _ -> MoneyBills.saveBills(this, l.filter { it.optString("id") != b.optString("id") }); load() }
+                        .setNegativeButton("취소", null).show()
+                }
+            }.show()
+    }
+
+    private fun editBill(b: JSONObject?) {
+        val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+        val nameEt = EditText(this).apply { hint = "무엇 (예: 회관 월세)"; setText(b?.optString("name") ?: ""); inputType = InputType.TYPE_CLASS_TEXT }
+        val amountEt = EditText(this).apply { hint = "금액 (원)"; setText(b?.optLong("amount")?.takeIf { it > 0 }?.toString() ?: ""); inputType = InputType.TYPE_CLASS_NUMBER }
+        val whoEt = EditText(this).apply { hint = "받는 사람 이름 (알림에 찍히는 이름, 없어도 됨)"; setText(b?.optString("who") ?: ""); inputType = InputType.TYPE_CLASS_TEXT }
+        val dayEt = EditText(this).apply { hint = "매달 며칠까지 (1~31)"; setText(b?.optInt("day")?.takeIf { it > 0 }?.toString() ?: ""); inputType = InputType.TYPE_CLASS_NUMBER }
+        listOf(nameEt, amountEt, whoEt, dayEt).forEach { wrap.addView(it) }
+        wrap.addView(txt("이번 달에 이 통장에서 같은 금액이 나가면(받는 사람을 넣었으면 그 이름까지 맞으면) 자동으로 '보냄 ✓'이 돼요.", 12f, C.dim).apply { setPadding(0, dp(6), 0, 0) })
+        val dlg = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(if (b == null) "꼭 보낼 돈 추가" else "꼭 보낼 돈 고치기")
+            .setView(ScrollView(this).apply { addView(wrap) })
+            .setPositiveButton("저장", null).setNegativeButton("취소", null).show()
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val name = nameEt.text.toString().trim()
+            val amount = amountEt.text.toString().replace(",", "").toLongOrNull()
+            val day = dayEt.text.toString().toIntOrNull()
+            if (name.isEmpty()) { nameEt.error = "무엇인지 넣어 주세요"; return@setOnClickListener }
+            if (amount == null || amount <= 0) { amountEt.error = "금액을 넣어 주세요"; return@setOnClickListener }
+            if (day == null || day !in 1..31) { dayEt.error = "1~31 사이로 넣어 주세요"; return@setOnClickListener }
+            val l = MoneyBills.bills(this)
+            val id = b?.optString("id") ?: "bill${System.currentTimeMillis()}"
+            val old = l.firstOrNull { it.optString("id") == id }
+            l.removeAll { it.optString("id") == id }
+            l.add(JSONObject().put("id", id).put("acct", b?.optString("acct") ?: acct).put("name", name)
+                .put("amount", amount).put("who", whoEt.text.toString().trim()).put("day", day)
+                .apply { old?.optString("paid")?.takeIf { it.isNotBlank() }?.let { put("paid", it) } })
+            MoneyBills.saveBills(this, l)
+            dlg.dismiss(); load()
+        }
     }
 
     // ------------------------------------------------------------------ 작은 부품

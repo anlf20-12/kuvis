@@ -62,4 +62,9 @@ object NotifyHelper {
     fun moneyRules(ctx: Context, json: String? = null): String = try {
         ctx.contentResolver.call(URI, "money_rules", null, Bundle().apply { if (json != null) putString("json", json) })?.getString("text") ?: "{}"
     } catch (_: Exception) { "{}" }
+
+    /** 등록한 통장 목록(JSON 배열). json을 주면 도우미에 저장 */
+    fun moneyAccounts(ctx: Context, json: String? = null): String = try {
+        ctx.contentResolver.call(URI, "money_accounts", null, Bundle().apply { if (json != null) putString("json", json) })?.getString("text") ?: "[]"
+    } catch (_: Exception) { "[]" }
 }
