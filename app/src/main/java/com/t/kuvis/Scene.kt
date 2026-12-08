@@ -208,103 +208,48 @@ class ScenePage(private val home: HomeActivity, private val bg: SceneBackground)
     private val longPress = Runnable { longFired = true; onLong(downX, downY) }
     private var smileAnim: ValueAnimator? = null
     private val week = WeekWeatherView(home)
-    /** 맨 아랫칸 앱 (T 2026-12-08: 다누 그림 화면에만, 바탕 없이 아이콘만, 처음엔 전화·사진, 꾹 눌러 바꾸기) */
+    /** 맨 아랫칸 (T 2026-12-09 확정): 5칸 중 2번째 = 전화, 4번째 = 카메라. 그림에 맞춰 새로 그린 아이콘(C: 어두운 유리 동그라미 + 흰 선). 꾹 누르면 연결 앱 바꾸기 */
     private val dockRow = LinearLayout(home).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+    private val phoneIcon = SceneIcon(home, SceneIcon.PHONE)
+    private val camIcon = SceneIcon(home, SceneIcon.CAMERA)
 
     fun setWeek(w: WInfo?) = week.set(w)
 
-    private fun dockApps(): MutableList<String> {
-        val p = Prefs(home).p
-        if (!p.contains("sceneDock")) {
-            if (home.apps.isEmpty()) return mutableListOf()
-            // 처음: 전화 + 사진(갤러리)
-            val pm = home.packageManager
-            val have = home.apps.map { it.pkg }.toSet()
+    /** 아랫칸 아이콘이 열 앱 (꾹 눌러 바꾼 것 → 없으면 휴대폰 기본 전화/카메라) */
+    private fun dockPkg(which: String): String? {
+        Prefs(home).p.getString("sceneDock_$which", null)?.let { return it }
+        val pm = home.packageManager
+        val have = home.apps.map { it.pkg }.toSet()
+        return if (which == "phone") {
             val dial = pm.resolveActivity(android.content.Intent(android.content.Intent.ACTION_DIAL), 0)?.activityInfo?.packageName
-            val phone = listOf(dial, "com.samsung.android.dialer", "com.google.android.dialer").firstOrNull { it != null && it in have }
-            val gal = listOf("com.sec.android.gallery3d", "com.google.android.apps.photos").firstOrNull { it in have }
-                ?: pm.resolveActivity(android.content.Intent(android.content.Intent.ACTION_VIEW).setType("image/*"), 0)?.activityInfo?.packageName?.takeIf { it in have }
-            val first = listOfNotNull(phone, gal)
-            p.edit().putString("sceneDock", first.joinToString(",")).apply()
-        }
-        return (p.getString("sceneDock", "") ?: "").split(",").filter { it.isNotBlank() }.toMutableList()
-    }
-
-    private fun saveDock(l: List<String>) { Prefs(home).p.edit().putString("sceneDock", l.joinToString(",")).apply(); refreshDock() }
-
-    fun refreshDock() {
-        dockRow.removeAllViews()
-        val byPkg = home.apps.associateBy { it.pkg }
-        dockApps().forEachIndexed { i, pkg ->
-            val app = byPkg[pkg] ?: return@forEachIndexed
-            val iv = android.widget.ImageView(home).apply {
-                setImageDrawable(app.icon); contentDescription = app.label
-                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-                setOnClickListener { SceneSounds.tok(home); performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); postDelayed({ home.launch(pkg) }, 120) }
-                setOnLongClickListener { performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); dockMenu(i, app.label); true }
-            }
-            dockRow.addView(iv, LinearLayout.LayoutParams(home.dp(54), home.dp(54)).apply { leftMargin = home.dp(14); rightMargin = home.dp(14) })
+            listOf(dial, "com.samsung.android.dialer", "com.google.android.dialer").firstOrNull { it != null && it in have }
+        } else {
+            val cam = pm.resolveActivity(android.content.Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA), 0)?.activityInfo?.packageName
+            listOf(cam, "com.sec.android.app.camera", "com.google.android.GoogleCamera").firstOrNull { it != null && it in have }
         }
     }
 
-    private fun dockMenu(i: Int, label: String) {
-        android.app.AlertDialog.Builder(home, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(label)
-            .setItems(arrayOf("다른 앱으로 바꾸기", "빼기")) { _, k ->
-                if (k == 0) pickDock(i) else { val l = dockApps(); if (i < l.size) { l.removeAt(i); saveDock(l) } }
-            }.show()
+    private fun tapDock(which: String) {
+        SceneSounds.tok(home); performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        val pkg = dockPkg(which)
+        if (pkg != null) postDelayed({ home.launch(pkg) }, 120)
+        else if (which == "camera") postDelayed({ home.safeStart(android.content.Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }, 120)
+        else postDelayed({ home.safeStart(android.content.Intent(android.content.Intent.ACTION_DIAL).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }, 120)
     }
 
-    /** i = -1 이면 새로 넣기(최대 5개), 아니면 i번째를 바꾸기 */
-    private fun pickDock(i: Int) {
-        val cur = dockApps()
-        if (i < 0 && cur.size >= 5) { android.widget.Toast.makeText(home, "아랫칸에는 5개까지 넣을 수 있어요", android.widget.Toast.LENGTH_SHORT).show(); return }
+    fun refreshDock() { phoneIcon.invalidate(); camIcon.invalidate() }
+
+    private fun pickDock(which: String, name: String) {
         if (home.apps.isEmpty()) return
-        val list = home.apps.filter { it.pkg !in cur }.sortedWith(compareBy(java.text.Collator.getInstance(Locale.KOREAN)) { it.label })
+        val list = home.apps.sortedWith(compareBy(java.text.Collator.getInstance(Locale.KOREAN)) { it.label })
         android.app.AlertDialog.Builder(home, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(if (i < 0) "아랫칸에 넣을 앱" else "바꿀 앱")
+            .setTitle("$name 아이콘을 누르면 열 앱")
             .setItems(list.map { it.label }.toTypedArray()) { _, k ->
-                val l = dockApps()
-                if (i < 0) l.add(list[k].pkg) else if (i < l.size) l[i] = list[k].pkg
-                saveDock(l)
-            }.show()
-    }
-
-    init {
-        val chalk = ClockFonts.get(home, "DoHyeon-Regular.ttf", android.graphics.Typeface.DEFAULT)
-        val chalkColor = Color.argb(235, 246, 243, 234)
-        time = TextClock(home).apply {
-            format12Hour = "h:mm"; format24Hour = "HH:mm"; textLocale = Locale.KOREAN
-            typeface = chalk; setTextColor(chalkColor); includeFontPadding = false; maxLines = 1; gravity = Gravity.CENTER
-            setShadowLayer(home.dpf(2f), 0f, 0f, Color.argb(90, 255, 255, 255))
-        }
-        date = TextClock(home).apply {
-            format12Hour = "M월 d일 E"; format24Hour = "M월 d일 E"; textLocale = Locale.KOREAN
-            typeface = chalk; setTextColor(Color.argb(200, 246, 243, 234)); includeFontPadding = false; maxLines = 1; gravity = Gravity.CENTER
-        }
-        clockBox.addView(time, LinearLayout.LayoutParams(WRAP, WRAP))
-        clockBox.addView(date, LinearLayout.LayoutParams(WRAP, WRAP))
-        addView(clockBox, LayoutParams(0, 0))
-        // 왼쪽 위 나뭇잎 자리: 5일 날씨(오전·오후 + 최저/최고) — 누르면 날씨 앱
-        week.setOnClickListener { SceneSounds.tok(home); performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); WeatherApp.open(home) }
-        addView(week, LayoutParams(WRAP, WRAP).apply {
-            leftMargin = home.dp(14)
-            val sb = home.resources.getIdentifier("status_bar_height", "dimen", "android")
-            topMargin = (if (sb > 0) home.resources.getDimensionPixelSize(sb) else home.dp(24)) + home.dp(6)
-        })
-        // 아랫칸: 빈 곳을 꾹 누르면 앱 추가 (빈 자리엔 아무 표시 없음)
-        dockRow.setOnLongClickListener { performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); pickDock(-1); true }
-        addView(dockRow, LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, home.dp(76), Gravity.BOTTOM).apply {
-            val nb = home.resources.getIdentifier("navigation_bar_height", "dimen", "android")
-            bottomMargin = (if (nb > 0) home.resources.getDimensionPixelSize(nb) else 0) + home.dp(10)
-        })
-        clipChildren = false
-        SceneSounds.prepare(home)
-    }
-
-    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        placeClock()
-        super.onLayout(changed, l, t, r, b)
+                Prefs(home).p.edit().putString("sceneDock_$which", list[k].pkg).apply()
+                android.widget.Toast.makeText(home, "$name → ${list[k].label}", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("기본으로") { _, _ -> Prefs(home).p.edit().remove("sceneDock_$which").apply() }
+            .show()
     }
 
     /** 배경 그림 좌표(화면 전체) → 이 장 안의 좌표 */
@@ -317,6 +262,15 @@ class ScenePage(private val home: HomeActivity, private val bg: SceneBackground)
 
     fun placeClock() {
         val (ox, oy) = offset()
+        // 주간 날씨: 5줄 묶음의 가운데를 그림 속 달 가운데 높이에 (상태 표시줄 위로는 안 올라감)
+        if (week.measuredHeight > 0) {
+            val sbId = home.resources.getIdentifier("status_bar_height", "dimen", "android")
+            val minTop = (if (sbId > 0) home.resources.getDimensionPixelSize(sbId) else home.dp(24)) + home.dp(6)
+            val moon = bg.mapRect(SceneSpots.moon)
+            val top = maxOf(minTop, (moon.centerY() + oy - week.measuredHeight / 2f).toInt())
+            val wl = week.layoutParams as LayoutParams
+            if (wl.topMargin != top) { wl.topMargin = top; week.layoutParams = wl }
+        }
         val r = bg.mapRect(SceneSpots.board)
         val lp = clockBox.layoutParams as LayoutParams
         val w = r.width().toInt(); val h = r.height().toInt()
@@ -512,7 +466,7 @@ class WeekWeatherView(private val home: HomeActivity) : View(home) {
     private fun tempX0() = home.dpf(58f)
 
     override fun onMeasure(wSpec: Int, hSpec: Int) {
-        val w = tempX0() + slot * 2 + txt.measureText(slash) + home.dpf(6f)
+        val w = tempX0() + slot * 2 + txt.measureText(slash) + home.dpf(6f)   // 오른쪽 여유는 그대로
         val h = rowH * days.size + home.dpf(4f)
         setMeasuredDimension(w.toInt(), h.toInt().coerceAtLeast(1))
     }
@@ -530,7 +484,7 @@ class WeekWeatherView(private val home: HomeActivity) : View(home) {
             x += slot
             c.drawText(slash, x, ty, txt)
             x += txt.measureText(slash)
-            c.drawText(hi, x + slot - txt.measureText(hi), ty, txt)
+            c.drawText(hi, x, ty, txt)   // 최고는 '/' 바로 뒤에 붙여서 (T: 벌어져 보이지 않게)
         }
     }
 
@@ -571,5 +525,51 @@ class WeekWeatherView(private val home: HomeActivity) : View(home) {
         p.arcTo(RectF(cx - r * 0.5f, cy - r * 0.75f, cx + r * 0.4f, cy + r * 0.15f), 200f, 160f)
         p.arcTo(RectF(cx + r * 0.1f, cy - r * 0.35f, cx + r * 0.95f, base), 270f, 180f)
         c.drawPath(p, line)
+    }
+}
+
+
+/** 다누 그림 아랫칸 아이콘 (C안): 어두운 유리 동그라미 + 흰 선으로 그린 옛날 다이얼 전화기 / 카메라 */
+class SceneIcon(private val home: HomeActivity, private val kind: Int) : View(home) {
+    companion object { const val PHONE = 0; const val CAMERA = 1 }
+    private val disc = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(150, 20, 24, 30); setShadowLayer(home.dpf(6f), 0f, home.dpf(2f), Color.argb(90, 0, 0, 0)) }
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; color = Color.WHITE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+    }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.WHITE }
+    init { setLayerType(View.LAYER_TYPE_SOFTWARE, null); contentDescription = if (kind == PHONE) "전화" else "카메라" }
+
+    override fun onDraw(c: Canvas) {
+        val cx = width / 2f; val cy = height / 2f
+        val R = minOf(width, height) / 2f - home.dpf(4f)
+        c.drawCircle(cx, cy, R, disc)
+        val r = R * 0.6f
+        line.strokeWidth = r * 0.13f
+        if (kind == PHONE) phone(c, cx, cy + r * 0.05f, r) else camera(c, cx, cy, r)
+    }
+
+    private fun phone(c: Canvas, cx: Float, cy: Float, r: Float) {
+        // 몸통(사다리꼴) + 다이얼 + 위의 수화기
+        val p = android.graphics.Path().apply {
+            moveTo(cx - r * 0.5f, cy - r * 0.05f); lineTo(cx + r * 0.5f, cy - r * 0.05f)
+            lineTo(cx + r * 0.85f, cy + r * 0.72f); lineTo(cx - r * 0.85f, cy + r * 0.72f); close()
+        }
+        c.drawPath(p, line)
+        c.drawOval(RectF(cx - r * 0.28f, cy + r * 0.12f, cx + r * 0.28f, cy + r * 0.62f), line)
+        val w = line.strokeWidth
+        line.strokeWidth = w * 1.5f
+        c.drawArc(RectF(cx - r * 0.9f, cy - r * 0.75f, cx + r * 0.9f, cy + r * 0.35f), 200f, 140f, false, line)
+        line.strokeWidth = w
+        for (sx in intArrayOf(-1, 1)) {
+            val x = cx + sx * r * 0.83f; val y = cy - r * 0.33f
+            c.drawRoundRect(RectF(x - r * 0.2f, y - r * 0.07f, x + r * 0.2f, y + r * 0.17f), r * 0.08f, r * 0.08f, fill)
+        }
+    }
+
+    private fun camera(c: Canvas, cx: Float, cy: Float, r: Float) {
+        c.drawRoundRect(RectF(cx - r * 0.95f, cy - r * 0.55f, cx + r * 0.95f, cy + r * 0.7f), r * 0.25f, r * 0.25f, line)
+        c.drawRoundRect(RectF(cx - r * 0.35f, cy - r * 0.8f, cx + r * 0.35f, cy - r * 0.55f), r * 0.1f, r * 0.1f, line)
+        c.drawOval(RectF(cx - r * 0.38f, cy - r * 0.25f, cx + r * 0.38f, cy + r * 0.51f), line)
+        c.drawCircle(cx + r * 0.65f, cy - r * 0.33f, r * 0.07f, fill)
     }
 }
