@@ -61,9 +61,10 @@ class PhoneTools(private val ctx: Context) {
             )
 
         return JSONArray()
-            .put(tool("add_calendar_event", "휴대폰 기본 캘린더에 일정을 추가한다.",
+            .put(tool("add_calendar_event", "휴대폰 캘린더에 일정을 추가한다. T는 구글 캘린더를 '교회'·'DSM'(옛 이름 공동체)·'개인'으로 나눠 씀 — 사용자가 어느 캘린더인지 말하면 calendar에 넣고, 말하지 않으면 비워 둔다(기본 캘린더).",
                 JSONObject()
                     .put("title", p("string", "일정 제목"))
+                    .put("calendar", p("string", "넣을 캘린더 이름(선택): 교회 / DSM / 개인 등. 사용자가 말했을 때만"))
                     .put("start", p("string", "시작. 형식 2026-11-23T15:00 (종일이면 2026-11-23)"))
                     .put("end", p("string", "끝(선택). 없으면 1시간 뒤. 종일 일정이면 마지막 날짜"))
                     .put("all_day", p("boolean", "종일 일정 여부"))
@@ -203,6 +204,17 @@ class PhoneTools(private val ctx: Context) {
                     .put("enum", JSONArray().put("calendar").put("home").put("memo"))),
                 listOf("page")))
             .put(tool("device_status", "배터리·충전 상태·남은 저장공간을 확인한다.", JSONObject()))
+            .put(tool("money_list", "돈 메모(카드·통장 입출금 내역)를 본다. 이번 달 통장별 수입·지출 합계와 최근 내역(id 포함)을 준다. 통장: KB(국민은행 체크카드), 군디(카카오뱅크 0938). '맡은 돈'은 합계에서 빠짐.",
+                JSONObject()
+                    .put("days", p("integer", "최근 며칠 내역(선택, 기본 7, 최대 62)"))
+                    .put("account", p("string", "통장 이름으로 거르기(선택): KB / 군디"))
+                    .put("only_no_memo", p("boolean", "메모 없는 것만(선택)"))))
+            .put(tool("money_memo", "돈 메모 내역 하나에 메모를 남기거나 고친다. '방금 결제한 거'처럼 말하면 money_list로 가장 최근 것을 찾아 id를 쓴다. 어느 내역인지 애매하면 사용자에게 확인.",
+                JSONObject()
+                    .put("id", p("string", "money_list에서 받은 id"))
+                    .put("memo", p("string", "메모 내용")),
+                listOf("id", "memo")))
+            .put(tool("money_bills", "'꼭 보낼 돈'(달마다 보내야 하는 돈) 목록과 이번 달·지난달에 보냈는지 확인한다.", JSONObject()))
     }
 
     /** 사람이 볼 짧은 작업 이름 */
@@ -219,6 +231,8 @@ class PhoneTools(private val ctx: Context) {
         "memo_add", "memo_edit" -> "메모하는 중…"
         "get_weather" -> "날씨 보는 중…"
         "read_notifications" -> "알림 보는 중…"
+        "money_list", "money_bills" -> "돈 메모 보는 중…"
+        "money_memo" -> "돈 메모 남기는 중…"
         "reply_notification" -> "답장 보내는 중…"
         else -> "작업 중…"
     }
@@ -294,6 +308,9 @@ class PhoneTools(private val ctx: Context) {
         "list_memory" -> store.memory().ifEmpty { listOf("기억한 것 없음") }.joinToString("\n")
         "backup_now" -> "백업함: " + Backup.save(ctx)
         "read_notifications" -> NotifyHelper.read(ctx, a.optString("app", ""))
+        "money_list" -> moneyList(a)
+        "money_memo" -> moneyMemo(a.getString("id"), a.getString("memo"))
+        "money_bills" -> moneyBills()
         "reply_notification" -> NotifyHelper.reply(ctx, a.getInt("index"), a.getString("message"))
         "hide_apps" -> {
             val arr = a.getJSONArray("apps"); val hide = a.optBoolean("hidden", true)
@@ -383,6 +400,23 @@ class PhoneTools(private val ctx: Context) {
         throw IllegalStateException("쓸 수 있는 캘린더가 없음(휴대폰 설정 > 계정에서 구글 캘린더 동기화를 켜라고 안내)")
     }
 
+    /** 이름으로 캘린더 찾기 (교회·DSM·개인 등). '공동체'는 DSM으로도 찾음 */
+    private fun namedCalendar(name: String): Pair<Long, String> {
+        val want = name.replace(" ", "").lowercase()
+        val alias = if (want == "공동체") "dsm" else if (want == "dsm") "공동체" else want
+        val proj = arrayOf(CalendarContract.Calendars._ID, CalendarContract.Calendars.CALENDAR_DISPLAY_NAME)
+        val sel = "${CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL}>=${CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR}"
+        val found = mutableListOf<Pair<Long, String>>()
+        cr.query(CalendarContract.Calendars.CONTENT_URI, proj, sel, null, null)?.use { c ->
+            while (c.moveToNext()) found.add(c.getLong(0) to (c.getString(1) ?: ""))
+        }
+        fun norm(s: String) = s.replace(" ", "").lowercase()
+        val hit = found.firstOrNull { norm(it.second) == want || norm(it.second) == alias }
+            ?: found.firstOrNull { norm(it.second).contains(want) || want.contains(norm(it.second)) && norm(it.second).length >= 2 }
+            ?: throw IllegalArgumentException("'$name' 캘린더를 찾지 못함. 있는 캘린더: " + found.joinToString(", ") { it.second })
+        return hit
+    }
+
     private fun addEvent(a: JSONObject): String {
         need(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
         val title = a.getString("title")
@@ -409,7 +443,9 @@ class PhoneTools(private val ctx: Context) {
             desc = "${s.format(dayFmt)} ${s.format(timeFmt)}~${e.format(timeFmt)}"
         }
         v.put(CalendarContract.Events.TITLE, title)
-        v.put(CalendarContract.Events.CALENDAR_ID, calendarId())
+        val calName = a.optString("calendar", "").trim()
+        val (calId, calLabel) = if (calName.isNotEmpty()) namedCalendar(calName) else (calendarId() to "")
+        v.put(CalendarContract.Events.CALENDAR_ID, calId)
         a.optString("location", "").takeIf { it.isNotBlank() }?.let { v.put(CalendarContract.Events.EVENT_LOCATION, it) }
         a.optString("description", "").takeIf { it.isNotBlank() }?.let { v.put(CalendarContract.Events.DESCRIPTION, it) }
         val uri = cr.insert(CalendarContract.Events.CONTENT_URI, v) ?: throw IllegalStateException("일정 저장 실패")
@@ -423,7 +459,7 @@ class PhoneTools(private val ctx: Context) {
             cr.insert(CalendarContract.Reminders.CONTENT_URI, r)
         }
         Bus.changed()
-        return "추가됨 id=$id: $title, $desc" + (if (rem >= 0) ", ${rem}분 전 알림" else "")
+        return "추가됨 id=$id: $title, $desc" + (if (calLabel.isNotEmpty()) ", '$calLabel' 캘린더" else "") + (if (rem >= 0) ", ${rem}분 전 알림" else "")
     }
 
     private fun listEvents(a: JSONObject): String {
@@ -706,5 +742,77 @@ class PhoneTools(private val ctx: Context) {
         val totalGb = st.totalBytes / 1_000_000_000.0
         return "배터리 $pct%" + (if (charging) " (충전 중)" else "") +
                 ", 저장공간 남음 %.1fGB / 전체 %.0fGB".format(freeGb, totalGb)
+    }
+
+    // ------------------------------------------------------------------ 돈 메모 (알림 도우미 + 쿠비스 안 현금 내역)
+    private fun moneyItems(): List<JSONObject> {
+        if (NotifyHelper.version(ctx) < 4) throw IllegalStateException("돈 메모를 읽으려면 알림 도우미(버전 4 이상)가 필요함 — 아직 설치 안 된 듯")
+        val a = JSONArray(NotifyHelper.moneyList(ctx))
+        val helper = List(a.length()) { a.getJSONObject(it) }
+        val m = try { JSONArray(ctx.getSharedPreferences("money_manual", Context.MODE_PRIVATE).getString("list", "[]")) } catch (_: Exception) { JSONArray() }
+        val manual = List(m.length()) { m.getJSONObject(it) }
+        return (helper + manual).filter { it.has("amount") }.sortedByDescending { it.optLong("time") }
+    }
+
+    private fun acctNames(): Map<String, String> =
+        HashMap<String, String>().apply { put("kb", "KB"); MoneyBills.accounts(ctx).forEach { put(it.optString("id"), it.optString("name")) } }
+
+    private fun moneyList(a: JSONObject): String {
+        val all = moneyItems()
+        val names = acctNames()
+        val want = a.optString("account", "").trim()
+        val acctId = if (want.isEmpty()) null else names.entries.firstOrNull { it.value.equals(want, true) || it.key.equals(want, true) }?.key
+            ?: throw IllegalArgumentException("통장 이름: " + names.values.joinToString(", "))
+        val sb = StringBuilder()
+        // 이번 달 합계 (맡은 돈 빼고, 통장별)
+        val cal = java.util.Calendar.getInstance().apply { set(java.util.Calendar.DAY_OF_MONTH, 1); set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0) }
+        val monthStart = cal.timeInMillis
+        for ((id, nm) in names) {
+            if (acctId != null && id != acctId) continue
+            val mine = all.filter { it.optString("acct", "kb") == id && it.optLong("time") >= monthStart && it.optString("group").isBlank() }
+            val inn = mine.filter { it.optString("dir") == "in" }.sumOf { it.optLong("amount") }
+            val out = mine.filter { it.optString("dir") != "in" }.sumOf { it.optLong("amount") }
+            sb.append("[$nm] 이번 달 수입 ${String.format("%,d", inn)}원 · 지출 ${String.format("%,d", out)}원\n")
+        }
+        val days = a.optInt("days", 7).coerceIn(1, 62)
+        val since = System.currentTimeMillis() - days * 86_400_000L
+        val f = java.text.SimpleDateFormat("M/d HH:mm", Locale.KOREAN)
+        val list = all.filter { it.optLong("time") >= since }
+            .filter { acctId == null || it.optString("acct", "kb") == acctId }
+            .filter { !a.optBoolean("only_no_memo", false) || it.optString("memo").isBlank() }
+            .take(40)
+        sb.append("최근 ${days}일 내역 ${list.size}건 (최신순):\n")
+        for (e in list) {
+            val sign = if (e.optString("dir") == "in") "+" else "−"
+            sb.append("id=${e.optString("id")} | ${f.format(java.util.Date(e.optLong("time")))} | ${names[e.optString("acct", "kb")] ?: "?"} | $sign${String.format("%,d", e.optLong("amount"))}원 | ${e.optString("place").ifBlank { "-" }}")
+            e.optString("group").takeIf { it.isNotBlank() }?.let { sb.append(" | 맡은 돈:$it") }
+            sb.append(" | 메모: ${e.optString("memo").ifBlank { "(없음)" }}\n")
+        }
+        return sb.toString().trim()
+    }
+
+    private fun moneyMemo(id: String, memo: String): String {
+        val sp = ctx.getSharedPreferences("money_manual", Context.MODE_PRIVATE)
+        val m = try { JSONArray(sp.getString("list", "[]")) } catch (_: Exception) { JSONArray() }
+        for (i in 0 until m.length()) {
+            val o = m.getJSONObject(i)
+            if (o.optString("id") == id) {
+                o.put("memo", memo); sp.edit().putString("list", m.toString()).apply()
+                return "메모 남김(현금 내역): $memo"
+            }
+        }
+        if (NotifyHelper.version(ctx) < 4) throw IllegalStateException("알림 도우미가 필요함")
+        return if (NotifyHelper.moneyMemo(ctx, id, memo)) "메모 남김: $memo" else "그 id의 내역을 찾지 못함"
+    }
+
+    private fun moneyBills(): String {
+        val bills = MoneyBills.bills(ctx)
+        if (bills.isEmpty()) return "'꼭 보낼 돈'에 등록된 항목이 없음 (돈 메모 앱에서 직접 넣음)"
+        val items = try { moneyItems() } catch (_: Exception) { emptyList() }
+        val names = acctNames()
+        return bills.joinToString("\n") { b ->
+            val st = MoneyBills.status(b, items)
+            "[${names[b.optString("acct")] ?: ""}] ${b.optString("name")} ${String.format("%,d", b.optLong("amount"))}원 — ${st.label}"
+        }
     }
 }

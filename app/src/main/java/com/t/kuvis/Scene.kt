@@ -207,6 +207,9 @@ class ScenePage(private val home: HomeActivity, private val bg: SceneBackground)
     private var longFired = false
     private val longPress = Runnable { longFired = true; onLong(downX, downY) }
     private var smileAnim: ValueAnimator? = null
+    private val week = WeekWeatherView(home)
+
+    fun setWeek(w: WInfo?) = week.set(w)
 
     init {
         val chalk = ClockFonts.get(home, "DoHyeon-Regular.ttf", android.graphics.Typeface.DEFAULT)
@@ -223,6 +226,13 @@ class ScenePage(private val home: HomeActivity, private val bg: SceneBackground)
         clockBox.addView(time, LinearLayout.LayoutParams(WRAP, WRAP))
         clockBox.addView(date, LinearLayout.LayoutParams(WRAP, WRAP))
         addView(clockBox, LayoutParams(0, 0))
+        // 왼쪽 위 나뭇잎 자리: 5일 날씨(오전·오후 + 최저/최고) — 누르면 날씨 앱
+        week.setOnClickListener { SceneSounds.tok(home); performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); WeatherApp.open(home) }
+        addView(week, LayoutParams(WRAP, WRAP).apply {
+            leftMargin = home.dp(14)
+            val sb = home.resources.getIdentifier("status_bar_height", "dimen", "android")
+            topMargin = (if (sb > 0) home.resources.getDimensionPixelSize(sb) else home.dp(24)) + home.dp(6)
+        })
         clipChildren = false
         SceneSounds.prepare(home)
     }
@@ -403,5 +413,103 @@ class ScenePage(private val home: HomeActivity, private val bg: SceneBackground)
                     t.animate().setStartDelay(500).alpha(0f).translationY(-home.dpf(46f)).setDuration(520).withEndAction { removeView(t) }.start()
                 }.start()
         }
+    }
+}
+
+
+/**
+ * 다누 그림 왼쪽 위 5일 날씨 (T 2026-12-08): 판 없이 하얀 윤곽선 날씨 그림(오전·오후) + 'n° / n°'.
+ * 요일·'오전/오후' 글씨 없음. 기온은 고정 폭 칸에 오른쪽 맞춤이라 -1°·11°여도 '/' 자리가 같음.
+ */
+class WeekWeatherView(private val home: HomeActivity) : View(home) {
+    private var days: List<WDay> = emptyList()
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        color = Color.WHITE; strokeWidth = home.dpf(2f)
+        setShadowLayer(home.dpf(3f), 0f, 0f, Color.argb(150, 0, 0, 0))
+    }
+    private val dot = Paint(line).apply { style = Paint.Style.FILL }
+    private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE; textSize = home.dpf(13f) * home.resources.configuration.fontScale.coerceAtMost(1.15f)
+        typeface = android.graphics.Typeface.DEFAULT_BOLD
+        setShadowLayer(home.dpf(3f), 0f, 0f, Color.argb(160, 0, 0, 0))
+    }
+    private val rowH get() = home.dpf(26f)
+    private val icon get() = home.dpf(9f)          // 아이콘 반지름
+    private val slot get() = txt.measureText("-88°")
+    private val slash = " / "
+
+    init { setLayerType(View.LAYER_TYPE_SOFTWARE, null) }   // 선 그림자(빛 번짐)가 모든 기종에서 보이게
+
+    fun set(w: WInfo?) {
+        val d = w?.days?.take(5) ?: emptyList()
+        if (d == days) return
+        days = d
+        visibility = if (d.isEmpty()) View.GONE else View.VISIBLE
+        requestLayout(); invalidate()
+    }
+
+    private fun tempX0() = home.dpf(58f)
+
+    override fun onMeasure(wSpec: Int, hSpec: Int) {
+        val w = tempX0() + slot * 2 + txt.measureText(slash) + home.dpf(6f)
+        val h = rowH * days.size + home.dpf(4f)
+        setMeasuredDimension(w.toInt(), h.toInt().coerceAtLeast(1))
+    }
+
+    override fun onDraw(c: Canvas) {
+        val fm = txt.fontMetrics
+        days.forEachIndexed { i, d ->
+            val cy = rowH * i + rowH / 2f + home.dpf(2f)
+            draw(c, if (d.am >= 0) d.am else d.code, home.dpf(12f), cy)
+            draw(c, if (d.pm >= 0) d.pm else d.code, home.dpf(38f), cy)
+            val ty = cy - (fm.ascent + fm.descent) / 2f
+            val lo = "${Math.round(d.min)}°"; val hi = "${Math.round(d.max)}°"
+            var x = tempX0()
+            c.drawText(lo, x + slot - txt.measureText(lo), ty, txt)
+            x += slot
+            c.drawText(slash, x, ty, txt)
+            x += txt.measureText(slash)
+            c.drawText(hi, x + slot - txt.measureText(hi), ty, txt)
+        }
+    }
+
+    private fun draw(c: Canvas, code: Int, cx: Float, cy: Float) {
+        val r = icon
+        when (code) {
+            0 -> sun(c, cx, cy, r)
+            1, 2 -> { sun(c, cx + r * 0.35f, cy - r * 0.35f, r * 0.62f); cloud(c, cx - r * 0.1f, cy + r * 0.2f, r * 0.85f) }
+            3 -> cloud(c, cx, cy, r)
+            45, 48 -> for (k in -1..1) c.drawLine(cx - r * 0.9f, cy + k * r * 0.5f, cx + r * 0.9f, cy + k * r * 0.5f, line)
+            in 71..77, 85, 86 -> {
+                cloud(c, cx, cy - r * 0.3f, r * 0.9f)
+                for (k in -1..1) c.drawCircle(cx + k * r * 0.5f, cy + r * 0.8f, home.dpf(1.3f), dot)
+            }
+            in 51..67, in 80..82, in 95..99 -> {
+                cloud(c, cx, cy - r * 0.3f, r * 0.9f)
+                for (k in -1..1) c.drawLine(cx + k * r * 0.5f, cy + r * 0.55f, cx + k * r * 0.5f - r * 0.2f, cy + r * 1.0f, line)
+            }
+            else -> cloud(c, cx, cy, r)
+        }
+    }
+
+    private fun sun(c: Canvas, cx: Float, cy: Float, r: Float) {
+        c.drawCircle(cx, cy, r * 0.42f, line)
+        for (k in 0 until 8) {
+            val a = Math.toRadians(k * 45.0)
+            val ca = Math.cos(a).toFloat(); val sa = Math.sin(a).toFloat()
+            c.drawLine(cx + ca * r * 0.68f, cy + sa * r * 0.68f, cx + ca * r * 0.98f, cy + sa * r * 0.98f, line)
+        }
+    }
+
+    private fun cloud(c: Canvas, cx: Float, cy: Float, r: Float) {
+        val p = android.graphics.Path()
+        val base = cy + r * 0.5f
+        p.moveTo(cx + r * 0.55f, base)
+        p.lineTo(cx - r * 0.55f, base)
+        p.arcTo(RectF(cx - r * 0.95f, cy - r * 0.2f, cx - r * 0.25f, base), 90f, 180f)
+        p.arcTo(RectF(cx - r * 0.5f, cy - r * 0.75f, cx + r * 0.4f, cy + r * 0.15f), 200f, 160f)
+        p.arcTo(RectF(cx + r * 0.1f, cy - r * 0.35f, cx + r * 0.95f, base), 270f, 180f)
+        c.drawPath(p, line)
     }
 }

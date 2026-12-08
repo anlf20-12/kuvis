@@ -1249,6 +1249,7 @@ class HomeActivity : Activity() {
 
     /** 날씨·시간에 맞춰 그림 바꾸기 */
     private fun updateScene() {
+        if (::scenePage.isInitialized) scenePage.setWeek(lastWeather)
         val k = SceneSpots.key(lastWeather, WeatherReader.condition())
         if (k != sceneBg.key) {
             sceneBg.animate().cancel()

@@ -1,0 +1,5 @@
+Lora-MediumItalic.ttf — Lora (Medium Italic instance, Latin subset)
+Copyright 2011 The Lora Project Authors (https://github.com/cyrealtype/Lora-Cyrillic)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+The license is available with a FAQ at: https://openfontlicense.org

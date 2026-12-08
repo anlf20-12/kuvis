@@ -83,7 +83,7 @@ class KuvisPanel(ctx: Context) : LinearLayout(ctx) {
         LinearLayout(context).apply {
             orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(0, context.dp(10), 0, 0)
-            addView(thinkSpark, LayoutParams(context.dp(18), context.dp(18)))
+            addView(thinkSpark, LayoutParams(context.dp(46), context.dp(20)))
             addView(statusText, LayoutParams(WRAP, WRAP).apply { leftMargin = context.dp(8) })
         }
     }
@@ -118,7 +118,7 @@ class KuvisPanel(ctx: Context) : LinearLayout(ctx) {
         scroll.overScrollMode = View.OVER_SCROLL_NEVER
         mid.addView(scroll, FrameLayout.LayoutParams(MATCH, MATCH))
         empty.orientation = VERTICAL; empty.gravity = Gravity.CENTER
-        empty.addView(spark, LayoutParams(ctx.dp(40), ctx.dp(40)))
+        empty.addView(spark, LayoutParams(ctx.dp(150), ctx.dp(52)))
         emptyText.apply {
             text = GREETING; textSize = 15f; setTextColor(GREY); gravity = Gravity.CENTER
             setPadding(0, ctx.dp(10), 0, 0)
@@ -128,7 +128,7 @@ class KuvisPanel(ctx: Context) : LinearLayout(ctx) {
         addView(mid, LayoutParams(MATCH, 0, 1f))
 
         // 생각 중 표시 (목록 맨 끝에 붙는 작은 별꽃 + 글)
-        thinkSpark.color = ORANGE
+        thinkSpark.glow = 0.5f
         statusText.apply { textSize = 13f; setTextColor(GREY) }
 
         // 아래 가운데: 듣기 버튼 (누르면 듣기/멈추기, 길게 누르면 글로 입력)
@@ -230,15 +230,16 @@ class KuvisPanel(ctx: Context) : LinearLayout(ctx) {
         spin?.cancel(); spin = null
         micBtn.scaleX = 1f; micBtn.scaleY = 1f
         spark.scaleX = 1f; spark.scaleY = 1f
-        spark.color = if (s == "listening") ORANGE_DIM else ORANGE
+        spark.glow = if (s == "listening") 0.3f else 0.5f
         micBtn.icon = IconView.MIC
         micBtn.background = circle(if (s == "listening") Color.parseColor("#3E3E41") else BTN)
         when (s) {
             "thinking" -> {
                 showStatus(msg ?: "")
-                spin = ValueAnimator.ofFloat(0f, 360f).apply {
-                    duration = 2000L; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator()
-                    addUpdateListener { a -> val v = a.animatedValue as Float; thinkSpark.rotation = v; spark.rotation = v }
+                // 생각 중: 글씨 빛이 숨 쉬듯 밝아졌다 어두워짐
+                spin = ValueAnimator.ofFloat(0.2f, 0.9f).apply {
+                    duration = 900L; repeatMode = ValueAnimator.REVERSE; repeatCount = ValueAnimator.INFINITE
+                    addUpdateListener { a -> val v = a.animatedValue as Float; thinkSpark.glow = v; spark.glow = v }
                     start()
                 }
             }
@@ -246,7 +247,7 @@ class KuvisPanel(ctx: Context) : LinearLayout(ctx) {
                 hideStatus()
                 pulse = ValueAnimator.ofFloat(1f, 1.08f).apply {
                     duration = 420L; repeatMode = ValueAnimator.REVERSE; repeatCount = ValueAnimator.INFINITE
-                    addUpdateListener { a -> val v = a.animatedValue as Float; micBtn.scaleX = v; micBtn.scaleY = v }
+                    addUpdateListener { a -> val v = a.animatedValue as Float; micBtn.scaleX = v; micBtn.scaleY = v; spark.glow = 0.5f + (v - 1f) * 6f }
                     start()
                 }
             }
@@ -263,7 +264,7 @@ class KuvisPanel(ctx: Context) : LinearLayout(ctx) {
         val v = (rms.coerceIn(0f, 10f) / 10f)
         val s = 1f + v * 0.16f
         micBtn.scaleX = s; micBtn.scaleY = s
-        spark.color = blend(ORANGE_DIM, ORANGE, v)
+        spark.glow = 0.3f + v * 0.7f
     }
 
     private fun userBubble(): TextView = TextView(context).apply {
@@ -357,27 +358,28 @@ class KuvisPanel(ctx: Context) : LinearLayout(ctx) {
     }
 }
 
-/** 별꽃 모양 마크 (가는 빛살이 여러 갈래로 퍼진 모양) */
+/** 쿠비스 글씨 마크 — 금빛 'Kuvis'(Lora 이탤릭) + 은은한 빛. glow 0~1로 빛의 세기 (T 2026-12-08: 주황 별 대신, 살짝만 빛나게) */
 class SparkView(ctx: Context) : View(ctx) {
-    var color: Int = KuvisPanel.ORANGE
-        set(v) { field = v; invalidate() }
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-    // 빛살 길이 (조금씩 달라서 손으로 그린 느낌)
-    private val lens = floatArrayOf(1f, .78f, .93f, .7f, .97f, .82f, .9f, .74f, 1f, .8f, .88f, .72f)
+    var glow: Float = 0.5f
+        set(v) { field = v.coerceIn(0f, 1f); invalidate() }
+    private val face = ClockFonts.get(ctx, "Lora-MediumItalic.ttf", android.graphics.Typeface.create(android.graphics.Typeface.SERIF, android.graphics.Typeface.ITALIC))
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = face; textAlign = Paint.Align.CENTER }
+    private val text = "Kuvis"
 
     override fun onDraw(c: Canvas) {
-        val cx = width / 2f; val cy = height / 2f
-        val rad = min(width, height) / 2f * 0.95f
-        paint.color = color
-        paint.strokeWidth = rad * 0.10f
-        val n = lens.size
-        for (i in 0 until n) {
-            val a = Math.toRadians((i * 360.0 / n) - 90 + (if (i % 2 == 0) 0.0 else 4.0))
-            val inner = rad * 0.12f
-            val outer = rad * lens[i]
-            c.drawLine(cx + (cos(a) * inner).toFloat(), cy + (sin(a) * inner).toFloat(),
-                cx + (cos(a) * outer).toFloat(), cy + (sin(a) * outer).toFloat(), paint)
-        }
+        if (width == 0 || height == 0) return
+        // 칸에 맞는 글씨 크기
+        var size = height * 0.78f
+        paint.textSize = size
+        val w = paint.measureText(text)
+        if (w > width * 0.9f) { size *= width * 0.9f / w; paint.textSize = size }
+        val fm = paint.fontMetrics
+        val y = height / 2f - (fm.ascent + fm.descent) / 2f
+        // 은은한 빛: 글씨 둘레로만 살짝
+        val a = (40 + 110 * glow).toInt()
+        paint.setShadowLayer(size * (0.10f + 0.12f * glow), 0f, 0f, Color.argb(a, 255, 205, 120))
+        paint.color = Color.argb((190 + 65 * glow).toInt(), 246, 226, 170)
+        c.drawText(text, width / 2f, y, paint)
     }
 }
 
