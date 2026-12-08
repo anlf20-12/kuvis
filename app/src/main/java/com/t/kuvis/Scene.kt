@@ -252,6 +252,51 @@ class ScenePage(private val home: HomeActivity, private val bg: SceneBackground)
             .show()
     }
 
+    init {
+        val chalk = ClockFonts.get(home, "DoHyeon-Regular.ttf", android.graphics.Typeface.DEFAULT)
+        val chalkColor = Color.argb(235, 246, 243, 234)
+        time = TextClock(home).apply {
+            format12Hour = "h:mm"; format24Hour = "HH:mm"; textLocale = Locale.KOREAN
+            typeface = chalk; setTextColor(chalkColor); includeFontPadding = false; maxLines = 1; gravity = Gravity.CENTER
+            setShadowLayer(home.dpf(2f), 0f, 0f, Color.argb(90, 255, 255, 255))
+        }
+        date = TextClock(home).apply {
+            format12Hour = "M월 d일 E"; format24Hour = "M월 d일 E"; textLocale = Locale.KOREAN
+            typeface = chalk; setTextColor(Color.argb(200, 246, 243, 234)); includeFontPadding = false; maxLines = 1; gravity = Gravity.CENTER
+        }
+        clockBox.addView(time, LinearLayout.LayoutParams(WRAP, WRAP))
+        clockBox.addView(date, LinearLayout.LayoutParams(WRAP, WRAP))
+        addView(clockBox, LayoutParams(0, 0))
+        // 왼쪽 위 나뭇잎 자리: 5일 날씨(오전·오후 + 최저/최고) — 누르면 날씨 앱
+        week.setOnClickListener { SceneSounds.tok(home); performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); WeatherApp.open(home) }
+        addView(week, LayoutParams(WRAP, WRAP).apply {
+            leftMargin = home.dp(14)
+            val sb = home.resources.getIdentifier("status_bar_height", "dimen", "android")
+            topMargin = (if (sb > 0) home.resources.getDimensionPixelSize(sb) else home.dp(24)) + home.dp(6)
+        })
+        // 아랫칸: 다섯 칸 중 2·4번째에 전화·카메라 (나머지 칸은 비어 있고 표시 없음)
+        for (k in 0 until 5) {
+            val v: View = when (k) { 1 -> phoneIcon; 3 -> camIcon; else -> View(home) }
+            dockRow.addView(v, LinearLayout.LayoutParams(0, home.dp(58), 1f))
+        }
+        phoneIcon.setOnClickListener { tapDock("phone") }
+        camIcon.setOnClickListener { tapDock("camera") }
+        phoneIcon.setOnLongClickListener { performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); pickDock("phone", "전화"); true }
+        camIcon.setOnLongClickListener { performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); pickDock("camera", "카메라"); true }
+        addView(dockRow, LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, home.dp(76), Gravity.BOTTOM).apply {
+            val nb = home.resources.getIdentifier("navigation_bar_height", "dimen", "android")
+            bottomMargin = (if (nb > 0) home.resources.getDimensionPixelSize(nb) else 0) + home.dp(10)
+        })
+        clipChildren = false
+        SceneSounds.prepare(home)
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        placeClock()
+        super.onLayout(changed, l, t, r, b)
+    }
+
+
     /** 배경 그림 좌표(화면 전체) → 이 장 안의 좌표 */
     private fun offset(): Pair<Float, Float> {
         val a = IntArray(2); val p = IntArray(2)
