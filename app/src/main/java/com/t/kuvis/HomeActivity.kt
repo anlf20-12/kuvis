@@ -353,6 +353,7 @@ class HomeActivity : Activity() {
         if (::timetableW.isInitialized) timetableW.refresh()
         renderGrids()
         drawDock()
+        if (::scenePage.isInitialized) scenePage.refreshDock()
         if (::search.isInitialized) appAdapter.filter(search.text.toString())
         openFolder?.let { folderAdapter.showFolder(it) }
     }

@@ -208,8 +208,67 @@ class ScenePage(private val home: HomeActivity, private val bg: SceneBackground)
     private val longPress = Runnable { longFired = true; onLong(downX, downY) }
     private var smileAnim: ValueAnimator? = null
     private val week = WeekWeatherView(home)
+    /** 맨 아랫칸 앱 (T 2026-12-08: 다누 그림 화면에만, 바탕 없이 아이콘만, 처음엔 전화·사진, 꾹 눌러 바꾸기) */
+    private val dockRow = LinearLayout(home).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
 
     fun setWeek(w: WInfo?) = week.set(w)
+
+    private fun dockApps(): MutableList<String> {
+        val p = Prefs(home).p
+        if (!p.contains("sceneDock")) {
+            if (home.apps.isEmpty()) return mutableListOf()
+            // 처음: 전화 + 사진(갤러리)
+            val pm = home.packageManager
+            val have = home.apps.map { it.pkg }.toSet()
+            val dial = pm.resolveActivity(android.content.Intent(android.content.Intent.ACTION_DIAL), 0)?.activityInfo?.packageName
+            val phone = listOf(dial, "com.samsung.android.dialer", "com.google.android.dialer").firstOrNull { it != null && it in have }
+            val gal = listOf("com.sec.android.gallery3d", "com.google.android.apps.photos").firstOrNull { it in have }
+                ?: pm.resolveActivity(android.content.Intent(android.content.Intent.ACTION_VIEW).setType("image/*"), 0)?.activityInfo?.packageName?.takeIf { it in have }
+            val first = listOfNotNull(phone, gal)
+            p.edit().putString("sceneDock", first.joinToString(",")).apply()
+        }
+        return (p.getString("sceneDock", "") ?: "").split(",").filter { it.isNotBlank() }.toMutableList()
+    }
+
+    private fun saveDock(l: List<String>) { Prefs(home).p.edit().putString("sceneDock", l.joinToString(",")).apply(); refreshDock() }
+
+    fun refreshDock() {
+        dockRow.removeAllViews()
+        val byPkg = home.apps.associateBy { it.pkg }
+        dockApps().forEachIndexed { i, pkg ->
+            val app = byPkg[pkg] ?: return@forEachIndexed
+            val iv = android.widget.ImageView(home).apply {
+                setImageDrawable(app.icon); contentDescription = app.label
+                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                setOnClickListener { SceneSounds.tok(home); performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); postDelayed({ home.launch(pkg) }, 120) }
+                setOnLongClickListener { performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); dockMenu(i, app.label); true }
+            }
+            dockRow.addView(iv, LinearLayout.LayoutParams(home.dp(54), home.dp(54)).apply { leftMargin = home.dp(14); rightMargin = home.dp(14) })
+        }
+    }
+
+    private fun dockMenu(i: Int, label: String) {
+        android.app.AlertDialog.Builder(home, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(label)
+            .setItems(arrayOf("다른 앱으로 바꾸기", "빼기")) { _, k ->
+                if (k == 0) pickDock(i) else { val l = dockApps(); if (i < l.size) { l.removeAt(i); saveDock(l) } }
+            }.show()
+    }
+
+    /** i = -1 이면 새로 넣기(최대 5개), 아니면 i번째를 바꾸기 */
+    private fun pickDock(i: Int) {
+        val cur = dockApps()
+        if (i < 0 && cur.size >= 5) { android.widget.Toast.makeText(home, "아랫칸에는 5개까지 넣을 수 있어요", android.widget.Toast.LENGTH_SHORT).show(); return }
+        if (home.apps.isEmpty()) return
+        val list = home.apps.filter { it.pkg !in cur }.sortedWith(compareBy(java.text.Collator.getInstance(Locale.KOREAN)) { it.label })
+        android.app.AlertDialog.Builder(home, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(if (i < 0) "아랫칸에 넣을 앱" else "바꿀 앱")
+            .setItems(list.map { it.label }.toTypedArray()) { _, k ->
+                val l = dockApps()
+                if (i < 0) l.add(list[k].pkg) else if (i < l.size) l[i] = list[k].pkg
+                saveDock(l)
+            }.show()
+    }
 
     init {
         val chalk = ClockFonts.get(home, "DoHyeon-Regular.ttf", android.graphics.Typeface.DEFAULT)
@@ -232,6 +291,12 @@ class ScenePage(private val home: HomeActivity, private val bg: SceneBackground)
             leftMargin = home.dp(14)
             val sb = home.resources.getIdentifier("status_bar_height", "dimen", "android")
             topMargin = (if (sb > 0) home.resources.getDimensionPixelSize(sb) else home.dp(24)) + home.dp(6)
+        })
+        // 아랫칸: 빈 곳을 꾹 누르면 앱 추가 (빈 자리엔 아무 표시 없음)
+        dockRow.setOnLongClickListener { performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); pickDock(-1); true }
+        addView(dockRow, LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, home.dp(76), Gravity.BOTTOM).apply {
+            val nb = home.resources.getIdentifier("navigation_bar_height", "dimen", "android")
+            bottomMargin = (if (nb > 0) home.resources.getDimensionPixelSize(nb) else 0) + home.dp(10)
         })
         clipChildren = false
         SceneSounds.prepare(home)
@@ -376,12 +441,7 @@ class ScenePage(private val home: HomeActivity, private val bg: SceneBackground)
         }
         removeCallbacks(unsmile); postDelayed(unsmile, 1300)
         hearts()
-        // 살짝 흔들림
-        bg.animate().cancel()
-        bg.translationY = 0f
-        bg.animate().translationY(-home.dpf(3f)).setDuration(90).withEndAction {
-            bg.animate().translationY(0f).setDuration(160).start()
-        }.start()
+        // (T 2026-12-08: 그림이 위아래로 흔들리는 게 싫다고 해서 '살짝 튀어 오르기'는 뺌)
     }
 
     private val unsmile = Runnable {
