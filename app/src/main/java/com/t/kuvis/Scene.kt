@@ -310,7 +310,8 @@ class ScenePage(private val home: HomeActivity, private val bg: SceneBackground)
         // 주간 날씨: 5줄 묶음의 가운데를 그림 속 달 가운데 높이에 (상태 표시줄 위로는 안 올라감)
         if (week.measuredHeight > 0) {
             val sbId = home.resources.getIdentifier("status_bar_height", "dimen", "android")
-            val minTop = (if (sbId > 0) home.resources.getDimensionPixelSize(sbId) else home.dp(24)) + home.dp(6)
+            // 최소 높이(상태 표시줄 + 6dp)는 '화면' 기준 → 이 장 기준으로 바꿀 때 oy만큼 (장이 상태 표시줄 아래에서 시작해도 맞게)
+            val minTop = ((if (sbId > 0) home.resources.getDimensionPixelSize(sbId) else home.dp(24)) + home.dp(6) + oy).toInt()
             val moon = bg.mapRect(SceneSpots.moon)
             val top = maxOf(minTop, (moon.centerY() + oy - week.measuredHeight / 2f).toInt())
             val wl = week.layoutParams as LayoutParams
@@ -508,7 +509,7 @@ class WeekWeatherView(private val home: HomeActivity) : View(home) {
         requestLayout(); invalidate()
     }
 
-    private fun tempX0() = home.dpf(58f)
+    private fun tempX0() = home.dpf(48f)
 
     override fun onMeasure(wSpec: Int, hSpec: Int) {
         val w = tempX0() + slot * 2 + txt.measureText(slash) + home.dpf(6f)   // 오른쪽 여유는 그대로
@@ -537,7 +538,8 @@ class WeekWeatherView(private val home: HomeActivity) : View(home) {
         val r = icon
         when (code) {
             0 -> sun(c, cx, cy, r)
-            1, 2 -> { sun(c, cx + r * 0.35f, cy - r * 0.35f, r * 0.62f); cloud(c, cx - r * 0.1f, cy + r * 0.2f, r * 0.85f) }
+            // 해는 작게 오른쪽 위로 빼서 구름이 햇살을 덮지 않게
+            1, 2 -> { sun(c, cx + r * 0.5f, cy - r * 0.5f, r * 0.5f); cloud(c, cx - r * 0.15f, cy + r * 0.25f, r * 0.8f) }
             3 -> cloud(c, cx, cy, r)
             45, 48 -> for (k in -1..1) c.drawLine(cx - r * 0.9f, cy + k * r * 0.5f, cx + r * 0.9f, cy + k * r * 0.5f, line)
             in 71..77, 85, 86 -> {
