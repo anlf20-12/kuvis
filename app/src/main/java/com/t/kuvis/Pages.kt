@@ -213,7 +213,10 @@ class CalendarPage(home: HomeActivity) : Page(home) {
         val cellW = (home.resources.displayMetrics.widthPixels - home.dp(64)) / 7f
         val tp = android.graphics.Paint().apply { textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 11.5f, home.resources.displayMetrics) }
         // 조금이라도 넘치면 두 줄로 (T: 짧아도 안 들어가면 내려가게)
-        fun twoLine(sg: Seg) = tp.measureText(sg.e.title) * 1.04f > cellW * (sg.to - sg.from + 1) - home.dp(7)
+        // 막대 안 글씨 자리 (양옆 여백 1dp + 안쪽 2dp·1dp)
+        fun avail(sg: Seg) = cellW * (sg.to - sg.from + 1) - home.dp(5)
+        // 조금(15%까지) 넘치는 건 글씨를 살짝 줄여 한 줄로 (T: '준상 결혼'처럼 두 글자 띄고 두 글자까지는 한 줄), 그보다 길면 두 줄
+        fun twoLine(sg: Seg) = tp.measureText(sg.e.title) > avail(sg) * 1.15f
         // 높이는 실제 글자 크기(휴대폰 글꼴 크기 설정 포함)로 잼 — 두 줄 글자가 잘리지 않게 (단위: px)
         val fs = tp.fontSpacing
         val H1 = maxOf(home.dp(17), kotlin.math.ceil(fs).toInt() + home.dp(2))
@@ -257,7 +260,12 @@ class CalendarPage(home: HomeActivity) : Page(home) {
                     includeFontPadding = false
                     maxLines = if (barH >= H2) 2 else 1; ellipsize = TextUtils.TruncateAt.END
                     setLineSpacing(0f, 0.95f)
-                    setPadding(home.dp(3), 0, home.dp(2), 0)
+                    setPadding(home.dp(2), 0, home.dp(1), 0)
+                    // 한 줄 막대인데 글씨가 조금 넘치면 그 막대만 글씨를 살짝 줄여 맞춤 (최소 10sp)
+                    if (barH < H2) {
+                        val need = tp.measureText(sg.e.title); val room = avail(sg)
+                        if (need > room) setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, maxOf(tp.textSize * room / need, tp.textSize * 10f / 11.5f))
+                    }
                     // 여러 날 이어지는 일정은 이름을 막대 가운데에
                     gravity = if (sg.to > sg.from) Gravity.CENTER else Gravity.CENTER_VERTICAL
                     background = android.graphics.drawable.GradientDrawable().apply {
