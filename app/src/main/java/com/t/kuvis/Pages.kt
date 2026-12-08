@@ -239,7 +239,8 @@ class CalendarPage(home: HomeActivity) : Page(home) {
         val bars = LinearLayout(home).apply { orientation = LinearLayout.VERTICAL; setPadding(0, home.dp(28), 0, 0) }
         for ((li, l) in lanes.withIndex()) {
             val lh = laneH[li]
-            val row = LinearLayout(home).apply { orientation = LinearLayout.HORIZONTAL }
+            // 글씨 밑줄 맞추기(baseline)를 끄고 위쪽에 맞춤 — 안 그러면 한 줄 막대 옆 두 줄 막대가 아래로 밀려 잘림
+            val row = LinearLayout(home).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false; gravity = Gravity.TOP }
             var col = 0
             for (sg in l.sortedBy { it.from }) {
                 // 줄이 두 줄 높이여도, 이 일정 이름이 한 줄에 들어가면 막대는 한 줄 높이 그대로
