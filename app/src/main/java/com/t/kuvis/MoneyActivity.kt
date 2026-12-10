@@ -57,7 +57,12 @@ class MoneyActivity : Activity() {
     private var items: List<JSONObject> = emptyList()      // 지금 고른 통장 것만
     private var allItems: List<JSONObject> = emptyList()   // 모든 통장
     private var acct = "kb"                                // 지금 보는 통장 (kb 또는 등록한 통장 id)
-    private var quick: List<String> = emptyList()
+    private var quick: List<String> = emptyList()      // 빠른 메모 — 지출용 (도우미 "quick")
+    private var quickIn: List<String> = emptyList()    // 빠른 메모 — 수입용 (T 2026-12-09: 지출·수입 따로)
+    private fun saveQuickIn() {
+        getSharedPreferences(PREF, MODE_PRIVATE).edit().putString("quick_in", JSONArray(quickIn).toString()).apply()
+        if (NotifyHelper.version(this) >= 5) NotifyHelper.moneyQuickIn(this, JSONArray(quickIn).toString())
+    }
     private var rules = JSONObject()
     private var helperOk = false
     private val wonFmt = DecimalFormat("#,###")
@@ -117,17 +122,34 @@ class MoneyActivity : Activity() {
         helperOk = v >= NEED_HELPER && helperErr == null
         if (helperOk) {
             quick = try { val a = JSONArray(NotifyHelper.moneyQuick(this)); List(a.length()) { a.getString(it) } } catch (_: Exception) { emptyList() }
+            quickIn = try { val a = JSONArray(getSharedPreferences(PREF, MODE_PRIVATE).getString("quick_in", "[]")); List(a.length()) { a.getString(it) } } catch (_: Exception) { emptyList() }
+            if (v >= 5) NotifyHelper.moneyQuickIn(this, JSONArray(quickIn).toString())
             rules = try { JSONObject(NotifyHelper.moneyRules(this)) } catch (_: Exception) { JSONObject() }
         }
         if (helperOk) {
-            val a = JSONArray(); MoneyBills.accounts(this).forEach { a.put(it) }
+            val a = JSONArray(); MoneyBills.accounts(this).filter { v >= 5 || it.optString("bank", "kakao") == "kakao" }.forEach { a.put(it) }
             NotifyHelper.moneyAccounts(this, a.toString())
+            // 국민은행 통장이 여럿(개인 217·지부 438): 'KB'로 들어온 내역 중 원문에 다른 통장 끝자리가 있으면 그 통장으로 옮김 (도우미 옛 버전도 바로잡힘)
+            fixKbAccounts(kb)
         }
         acct = getSharedPreferences(PREF, MODE_PRIVATE).getString("curAcct", "kb") ?: "kb"
         if (acct != "kb" && MoneyBills.accounts(this).none { it.optString("id") == acct }) acct = "kb"
         allItems = (kb + manual()).sortedByDescending { it.optLong("time") }
         items = allItems.filter { it.optString("acct", "kb") == acct }
         draw(v, helperErr)
+    }
+
+    private fun fixKbAccounts(kb: List<JSONObject>) {
+        val others = MoneyBills.accounts(this).filter { it.optString("bank") == "kb" }
+        if (others.isEmpty()) return
+        for (e in kb) {
+            if (e.optString("acct", "kb") != "kb") continue
+            val raw = e.optString("raw")
+            val hit = others.firstOrNull { a -> MoneyBills.kbMatches(raw, a.optString("match")) } ?: continue
+            if (NotifyHelper.moneyPatch(this, e.optString("id"), JSONObject().put("acct", hit.optString("id")).put("acctName", hit.optString("name")).toString())) {
+                e.put("acct", hit.optString("id")); e.put("acctName", hit.optString("name"))
+            }
+        }
     }
 
     private fun group(e: JSONObject): String? = e.optString("group").takeIf { it.isNotBlank() }
@@ -165,7 +187,7 @@ class MoneyActivity : Activity() {
         // 통장 고르기: KB · 군디 · + 통장 (완전히 따로 봄)
         val accRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val accs = MoneyBills.accounts(this)
-        accRow.addView(chip("KB", acct == "kb") { switchAcct("kb") })
+        accRow.addView(chip(MoneyBills.kbName(this), acct == "kb") { switchAcct("kb") })
         accs.forEach { a ->
             accRow.addView(chip(a.optString("name"), acct == a.optString("id")) { switchAcct(a.optString("id")) }.apply {
                 setOnLongClickListener { editAccount(a); true }
@@ -383,16 +405,20 @@ class MoneyActivity : Activity() {
     }
 
     // ------------------------------------------------------------------ 메모 쓰기
-    private fun memoChoices(): List<String> =
-        (quick + items.map { it.optString("memo") }.filter { it.isNotBlank() }).distinct().take(12)
+    /** dir: "in" 입금이면 수입 빠른 메모, "out"이면 지출 빠른 메모, null이면 둘 다 */
+    private fun memoChoices(dir: String?): List<String> {
+        val base = when (dir) { "in" -> quickIn; null -> quick + quickIn; else -> quick }
+        val recent = items.filter { dir == null || (it.optString("dir") == "in") == (dir == "in") }.map { it.optString("memo") }.filter { it.isNotBlank() }
+        return (base + recent).distinct().take(12)
+    }
 
-    private fun memoField(hintText: String, initial: String, wrap: LinearLayout): EditText {
+    private fun memoField(hintText: String, initial: String, wrap: LinearLayout, dir: String? = null): EditText {
         val et = EditText(this).apply {
             setText(initial); setSelection(text.length)
             hint = hintText; inputType = InputType.TYPE_CLASS_TEXT
         }
         wrap.addView(et)
-        val choices = memoChoices()
+        val choices = memoChoices(dir)
         if (choices.isNotEmpty()) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             choices.forEach { m -> row.addView(chip(m, false) { et.setText(m); et.setSelection(m.length) }) }
@@ -407,7 +433,7 @@ class MoneyActivity : Activity() {
         val place = e.optString("place")
         val ruleKey = "$place|${if (inn) "in" else "out"}"
         val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
-        val et = memoField(if (inn) "무슨 돈이에요?" else "어디에 썼어요?", e.optString("memo"), wrap)
+        val et = memoField(if (inn) "무슨 돈이에요?" else "어디에 썼어요?", e.optString("memo"), wrap, if (inn) "in" else "out")
 
         // 고정 메모
         val fixed = if (place.isNotBlank() && helperOk && !e.optBoolean("manual")) CheckBox(this).apply {
@@ -481,29 +507,28 @@ class MoneyActivity : Activity() {
         lateinit var dlg: AlertDialog
         fun redraw() {
             wrap.removeAllViews()
-            wrap.addView(txt("빠른 메모", 15f, C.text, bold = true))
-            wrap.addView(txt("알림에서 '메모'를 누를 때와 메모 창에서 먼저 떠요. 누르면 지워요.", 12f, C.dim).apply { setPadding(0, dp(2), 0, dp(6)) })
-            quick.forEachIndexed { i, m ->
-                wrap.addView(txt("✕  $m", 15f, C.text).apply {
-                    setPadding(0, dp(8), 0, dp(8))
+            // 빠른 메모 — 지출 / 수입 따로
+            fun section(title: String, list: List<String>, hintEx: String, save: (List<String>) -> Unit) {
+                wrap.addView(txt(title, 15f, C.text, bold = true))
+                list.forEachIndexed { i, m ->
+                    wrap.addView(txt("✕  $m", 15f, C.text).apply {
+                        setPadding(0, dp(8), 0, dp(8))
+                        setOnClickListener { save(list.toMutableList().apply { removeAt(i) }); redraw() }
+                    })
+                }
+                val add = EditText(this).apply { hint = hintEx; inputType = InputType.TYPE_CLASS_TEXT }
+                wrap.addView(add)
+                wrap.addView(txt("+ 추가", 14f, C.accent, bold = true).apply {
+                    setPadding(0, dp(6), 0, dp(14))
                     setOnClickListener {
-                        quick = quick.toMutableList().apply { removeAt(i) }
-                        NotifyHelper.moneyQuick(this@MoneyActivity, JSONArray(quick).toString()); redraw()
+                        val m = add.text.toString().trim()
+                        if (m.isNotBlank() && m !in list) { save(list + m); redraw() }
                     }
                 })
             }
-            val add = EditText(this).apply { hint = "새 빠른 메모 (예: 청소년부 간식)"; inputType = InputType.TYPE_CLASS_TEXT }
-            wrap.addView(add)
-            wrap.addView(txt("+ 추가", 14f, C.accent, bold = true).apply {
-                setPadding(0, dp(6), 0, dp(14))
-                setOnClickListener {
-                    val m = add.text.toString().trim()
-                    if (m.isNotBlank() && m !in quick) {
-                        quick = quick + m
-                        NotifyHelper.moneyQuick(this@MoneyActivity, JSONArray(quick).toString()); redraw()
-                    }
-                }
-            })
+            wrap.addView(txt("메모 창과 알림에서 먼저 떠요. 나간 돈엔 지출 메모, 들어온 돈엔 수입 메모가 떠요. 누르면 지워요.", 12f, C.dim).apply { setPadding(0, dp(2), 0, dp(8)) })
+            section("빠른 메모 — 지출", quick, "새 지출 메모 (예: 청소년부 간식)") { l -> quick = l; NotifyHelper.moneyQuick(this@MoneyActivity, JSONArray(l).toString()) }
+            section("빠른 메모 — 수입", quickIn, "새 수입 메모 (예: 사례비)") { l -> quickIn = l; saveQuickIn() }
             wrap.addView(txt("고정 메모", 15f, C.text, bold = true))
             wrap.addView(txt("같은 사람·가게는 이 메모가 자동으로 붙어요. 따로 정하지 않아도 같은 메모가 3번 이어지면 자동으로 붙어요. 누르면 지워요.", 12f, C.dim).apply { setPadding(0, dp(2), 0, dp(6)) })
             val keys = rules.keys().asSequence().toList()
@@ -571,10 +596,24 @@ class MoneyActivity : Activity() {
 
     private fun rowMenu(e: JSONObject) {
         val manual = e.optBoolean("manual")
-        val opts = if (manual) arrayOf("이 내역 지우기") else arrayOf("원본 알림 보기", "원본 알림 복사", "이 내역 지우기")
+        val opts = if (manual) arrayOf("다른 통장으로 옮기기", "이 내역 지우기") else arrayOf("다른 통장으로 옮기기", "원본 알림 보기", "원본 알림 복사", "이 내역 지우기")
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setItems(opts) { _, w ->
                 when (opts[w]) {
+                    "다른 통장으로 옮기기" -> {
+                        val ids = listOf("kb") + MoneyBills.accounts(this).map { it.optString("id") }
+                        val names = listOf(MoneyBills.kbName(this)) + MoneyBills.accounts(this).map { it.optString("name") }
+                        val cur = e.optString("acct", "kb")
+                        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                            .setTitle("어느 통장으로 옮길까요?")
+                            .setItems(names.mapIndexed { k, n -> if (ids[k] == cur) "$n (지금)" else n }.toTypedArray()) { _, k ->
+                                if (ids[k] != cur) {
+                                    val p = JSONObject().put("acct", ids[k]).put("acctName", if (ids[k] == "kb") JSONObject.NULL else names[k])
+                                    if (patch(e, p)) Toast.makeText(this, "'${names[k]}' 통장으로 옮겼어요.", Toast.LENGTH_SHORT).show()
+                                    load()
+                                }
+                            }.show()
+                    }
                     "원본 알림 보기" -> AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                         .setTitle("원본 알림").setMessage(e.optString("raw")).setPositiveButton("닫기", null).show()
                     "원본 알림 복사" -> {
@@ -607,7 +646,8 @@ class MoneyActivity : Activity() {
         val matchEt = EditText(this).apply {
             hint = "계좌번호 끝자리 (예: 1234)"; setText(a?.optString("match") ?: ""); inputType = InputType.TYPE_CLASS_TEXT
         }
-        wrap.addView(txt("은행: 카카오뱅크", 14f, C.dim))
+        val isKb = a?.optString("bank") == "kb"
+        wrap.addView(txt(if (isKb) "은행: 국민은행" else "은행: 카카오뱅크", 14f, C.dim))
         wrap.addView(nameEt); wrap.addView(matchEt)
         wrap.addView(txt("카카오뱅크 알림에 이 글자가 있는 것만 이 통장으로 받아요. 끝번호 대신 알림에 보이는 통장 이름을 넣어도 되고, 쉼표로 여러 개 넣을 수 있어요. 다른 카카오뱅크 계좌 알림은 받지 않아요.", 12f, C.dim).apply { setPadding(0, dp(6), 0, 0) })
         val b = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
@@ -632,7 +672,7 @@ class MoneyActivity : Activity() {
             val l = MoneyBills.accounts(this)
             val id = a?.optString("id") ?: "acc${System.currentTimeMillis()}"
             l.removeAll { it.optString("id") == id }
-            l.add(JSONObject().put("id", id).put("name", name).put("bank", "kakao").put("match", match))
+            l.add(JSONObject().put("id", id).put("name", name).put("bank", a?.optString("bank", "kakao") ?: "kakao").put("match", match))
             MoneyBills.saveAccounts(this, l)
             dlg.dismiss()
             switchAcct(id)

@@ -43,11 +43,18 @@ object Money {
     fun setAccounts(ctx: Context, json: String) { prefs(ctx).edit().putString("accounts", JSONArray(json).toString()).apply() }
 
     /** 알림 글자에 맞는 통장 (없으면 null = 내 통장이 아님 → 저장 안 함) */
-    private fun matchAccount(ctx: Context, raw: String): JSONObject? {
+    /** bank: "kakao" 또는 "kb". 국민은행은 계좌 끝자리가 '***438'처럼 * 바로 뒤에 있을 때만 (금액 숫자와 헷갈리지 않게) */
+    private fun matchAccount(ctx: Context, raw: String, bank: String = "kakao"): JSONObject? {
         val a = try { JSONArray(accountsJson(ctx)) } catch (_: Exception) { return null }
         val flat = raw.replace(" ", "")
         for (i in 0 until a.length()) {
             val acc = a.getJSONObject(i)
+            if (acc.optString("bank", "kakao") != bank) continue
+            if (bank == "kb") {
+                val hit = acc.optString("match").split(",").map { it.trim() }.filter { it.length >= 2 }
+                    .any { m -> Regex("\\*[-\\s]?" + Regex.escape(m) + "(?!\\d)").containsMatchIn(raw) }
+                if (hit) return acc else continue
+            }
             val keys = acc.optString("match").split(",").map { it.trim().replace(" ", "") }.filter { it.length >= 2 }
             if (keys.any { flat.contains(it) }) return acc
         }
@@ -109,6 +116,12 @@ object Money {
     // ---------------------------------------------------------------- 빠른 메모 · 고정 메모
     fun quickJson(ctx: Context): String = prefs(ctx).getString("quick", "[]") ?: "[]"
     fun setQuick(ctx: Context, json: String) { prefs(ctx).edit().putString("quick", JSONArray(json).toString()).apply() }
+    /** 빠른 메모 — 수입용 (지출용은 "quick") */
+    fun quickInJson(ctx: Context): String = prefs(ctx).getString("quick_in", "[]") ?: "[]"
+    fun setQuickIn(ctx: Context, json: String) { prefs(ctx).edit().putString("quick_in", JSONArray(json).toString()).apply() }
+    private fun quickIn(ctx: Context): List<String> = try {
+        val a = JSONArray(quickInJson(ctx)); List(a.length()) { a.getString(it) }.filter { it.isNotBlank() }
+    } catch (_: Exception) { emptyList() }
 
     /** 고정 메모: "사용처|in" 또는 "사용처|out" → 메모 */
     fun rulesJson(ctx: Context): String = prefs(ctx).getString("rules", "{}") ?: "{}"
@@ -149,7 +162,7 @@ object Money {
         // 돈 얘기가 아닌 알림(광고·로그인 등)은 건너뜀
         if (!Regex("입금|출금|승인|결제|이체|지급|취소|잔액").containsMatchIn(raw)) return
         // 카카오뱅크는 등록한 통장(예: 군디)만. 다른 카카오뱅크 계좌 알림은 건너뜀
-        val account = if (kakao) (matchAccount(ctx, raw) ?: return) else null
+        val account = if (kakao) (matchAccount(ctx, raw) ?: return) else matchAccount(ctx, raw, "kb")   // KB: 끝자리 맞는 통장(예: 지부 438), 없으면 기본(개인)
         val acct = account?.optString("id") ?: "kb"
 
         val entry: JSONObject
@@ -281,7 +294,9 @@ object Money {
         val memoPi = PendingIntent.getBroadcast(ctx, nid, memoIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))
         // 최근에 쓴 메모를 알림에서 바로 고를 수 있게 (직접 입력도 가능)
-        val recent = (quick(ctx) + all(ctx).sortedByDescending { it.optLong("time") }
+        // 나간 돈엔 지출 빠른 메모, 들어온 돈엔 수입 빠른 메모 + 같은 방향에 최근 쓴 메모
+        val recent = ((if (inn) quickIn(ctx) else quick(ctx)) + all(ctx).sortedByDescending { it.optLong("time") }
+            .filter { (it.optString("dir") == "in") == inn }
             .map { it.optString("memo") }.filter { it.isNotBlank() }).distinct().take(5)
         val input = RemoteInput.Builder(INPUT_KEY).setLabel(if (inn) "무슨 돈이에요?" else "어디에 썼어요?")
             .apply { if (recent.isNotEmpty()) setChoices(recent.toTypedArray<CharSequence>()) }

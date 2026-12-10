@@ -26,6 +26,14 @@ object MoneyBills {
     private const val CH = "money_bills"
     val ymFmt = SimpleDateFormat("yyyy-MM", Locale.KOREAN)
     private val DEFAULT = JSONObject().put("id", "gundi").put("name", "군디").put("bank", "kakao").put("match", "0938")
+    /** 국민은행 두 번째 통장 (T 2026-12-10): 지부, 계좌 끝 438. 원래 통장(끝 217, 체크카드 결제 포함)은 id "kb" 이름 '개인' */
+    private val JIBU = JSONObject().put("id", "jibu").put("name", "지부").put("bank", "kb").put("match", "438")
+
+    fun kbName(ctx: Context): String = sp(ctx).getString("kbName", "개인") ?: "개인"
+
+    /** KB 알림 원문에 이 통장 끝자리가 있는지 (예: 751902-**-***438). 금액 속 숫자와 헷갈리지 않게 '*' 바로 뒤 끝자리만 */
+    fun kbMatches(raw: String, match: String): Boolean =
+        match.split(",").map { it.trim() }.filter { it.length >= 2 }.any { m -> Regex("\\*[-\\s]?" + Regex.escape(m) + "(?!\\d)").containsMatchIn(raw) }
 
     private fun sp(ctx: Context) = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
 
@@ -42,11 +50,17 @@ object MoneyBills {
     /** 등록한 통장 (KB는 빼고). 처음엔 군디(0938)가 기본으로 들어 있음 */
     fun accounts(ctx: Context): MutableList<JSONObject> {
         if (!sp(ctx).contains("accounts")) { put(ctx, "accounts", listOf(JSONObject(DEFAULT.toString()))) }
+        // 지부 통장은 한 번만 넣어 둠 (T가 지우면 다시 안 넣음)
+        if (!sp(ctx).getBoolean("jibuAdded", false)) {
+            val l = arr(ctx, "accounts")
+            if (l.none { it.optString("id") == "jibu" }) { l.add(JSONObject(JIBU.toString())); put(ctx, "accounts", l) }
+            sp(ctx).edit().putBoolean("jibuAdded", true).apply()
+        }
         return arr(ctx, "accounts")
     }
     fun saveAccounts(ctx: Context, l: List<JSONObject>) {
         put(ctx, "accounts", l)
-        val a = JSONArray(); l.forEach { a.put(it) }
+        val a = JSONArray(); l.filter { NotifyHelper.version(ctx) >= 5 || it.optString("bank", "kakao") == "kakao" }.forEach { a.put(it) }
         NotifyHelper.moneyAccounts(ctx, a.toString())   // 도우미가 카카오뱅크 알림을 고를 때 씀
     }
 
@@ -124,7 +138,7 @@ object MoneyBills {
                     val a = JSONArray(NotifyHelper.moneyList(ctx)); List(a.length()) { a.getJSONObject(it) }
                 } else emptyList()
                 val all = items + arr(ctx, "list")
-                val names = HashMap<String, String>().apply { put("kb", "KB"); accounts(ctx).forEach { put(it.optString("id"), it.optString("name")) } }
+                val names = HashMap<String, String>().apply { put("kb", kbName(ctx)); accounts(ctx).forEach { put(it.optString("id"), it.optString("name")) } }
                 val late25 = Calendar.getInstance().get(Calendar.DAY_OF_MONTH) >= 25
                 val due = bills.map { it to status(it, all) }
                     .filter { it.second.state == State.LATE || (it.second.state == State.NOW && late25) }

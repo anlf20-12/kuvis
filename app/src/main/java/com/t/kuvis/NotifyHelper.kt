@@ -58,6 +58,11 @@ object NotifyHelper {
         ctx.contentResolver.call(URI, "money_quick", null, Bundle().apply { if (json != null) putString("json", json) })?.getString("text") ?: "[]"
     } catch (_: Exception) { "[]" }
 
+    /** 빠른 메모 — 수입용 (도우미 5 이상). json을 주면 저장 */
+    fun moneyQuickIn(ctx: Context, json: String? = null): String = try {
+        ctx.contentResolver.call(URI, "money_quick_in", null, Bundle().apply { if (json != null) putString("json", json) })?.getString("text") ?: "[]"
+    } catch (_: Exception) { "[]" }
+
     /** 고정 메모 규칙(JSON 객체 "사용처|in/out" → 메모) */
     fun moneyRules(ctx: Context, json: String? = null): String = try {
         ctx.contentResolver.call(URI, "money_rules", null, Bundle().apply { if (json != null) putString("json", json) })?.getString("text") ?: "{}"

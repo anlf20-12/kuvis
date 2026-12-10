@@ -102,7 +102,7 @@ object Weather {
                 "&current=temperature_2m,weather_code,is_day,cloud_cover" +
                 "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max" +
                 "&hourly=weather_code" +
-                "&timezone=Asia%2FSeoul&forecast_days=5"
+                "&timezone=Asia%2FSeoul&forecast_days=6"
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 10000; c.readTimeout = 10000
         val j = try { JSONObject(c.inputStream.bufferedReader().readText()) } finally { c.disconnect() }

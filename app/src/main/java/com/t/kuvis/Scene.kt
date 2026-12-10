@@ -232,7 +232,13 @@ class ScenePage(private val home: HomeActivity, private val bg: SceneBackground)
     private fun tapDock(which: String) {
         SceneSounds.tok(home); performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         val pkg = dockPkg(which)
-        if (pkg != null) postDelayed({ home.launch(pkg) }, 120)
+        // 전화: 빈 키패드로 열기 (그냥 열면 에이닷 등이 지난번에 누른 숫자를 되살림) — 그 앱이 못 받으면 그냥 열기
+        if (pkg != null && which == "phone") postDelayed({
+            val dial = android.content.Intent(android.content.Intent.ACTION_DIAL, android.net.Uri.parse("tel:")).setPackage(pkg)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            if (dial.resolveActivity(home.packageManager) != null) try { home.startActivity(dial) } catch (_: Exception) { home.launch(pkg) } else home.launch(pkg)
+        }, 120)
+        else if (pkg != null) postDelayed({ home.launch(pkg) }, 120)
         else if (which == "camera") postDelayed({ home.safeStart(android.content.Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }, 120)
         else postDelayed({ home.safeStart(android.content.Intent(android.content.Intent.ACTION_DIAL).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }, 120)
     }
@@ -502,7 +508,9 @@ class WeekWeatherView(private val home: HomeActivity) : View(home) {
     init { setLayerType(View.LAYER_TYPE_SOFTWARE, null) }   // 선 그림자(빛 번짐)가 모든 기종에서 보이게
 
     fun set(w: WInfo?) {
-        val d = w?.days?.take(5) ?: emptyList()
+        // 오늘보다 지난 날은 빼고 오늘부터 5일 (자정 넘어 새로 받기 전에도 어제가 안 보이게)
+        val today = java.time.LocalDate.now().toString()
+        val d = w?.days?.filter { it.date >= today }?.take(5) ?: emptyList()
         if (d == days) return
         days = d
         visibility = if (d.isEmpty()) View.GONE else View.VISIBLE

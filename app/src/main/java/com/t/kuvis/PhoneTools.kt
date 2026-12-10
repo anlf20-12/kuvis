@@ -204,10 +204,10 @@ class PhoneTools(private val ctx: Context) {
                     .put("enum", JSONArray().put("calendar").put("home").put("memo"))),
                 listOf("page")))
             .put(tool("device_status", "배터리·충전 상태·남은 저장공간을 확인한다.", JSONObject()))
-            .put(tool("money_list", "돈 메모(카드·통장 입출금 내역)를 본다. 이번 달 통장별 수입·지출 합계와 최근 내역(id 포함)을 준다. 통장: KB(국민은행 체크카드), 군디(카카오뱅크 0938). '맡은 돈'은 합계에서 빠짐.",
+            .put(tool("money_list", "돈 메모(카드·통장 입출금 내역)를 본다. 이번 달 통장별 수입·지출 합계와 최근 내역(id 포함)을 준다. 통장: 개인(국민은행 끝 217, 체크카드), 지부(국민은행 끝 438), 군디(카카오뱅크 0938). '맡은 돈'은 합계에서 빠짐.",
                 JSONObject()
                     .put("days", p("integer", "최근 며칠 내역(선택, 기본 7, 최대 62)"))
-                    .put("account", p("string", "통장 이름으로 거르기(선택): KB / 군디"))
+                    .put("account", p("string", "통장 이름으로 거르기(선택): 개인 / 지부 / 군디"))
                     .put("only_no_memo", p("boolean", "메모 없는 것만(선택)"))))
             .put(tool("money_memo", "돈 메모 내역 하나에 메모를 남기거나 고친다. '방금 결제한 거'처럼 말하면 money_list로 가장 최근 것을 찾아 id를 쓴다. 어느 내역인지 애매하면 사용자에게 확인.",
                 JSONObject()
@@ -755,7 +755,7 @@ class PhoneTools(private val ctx: Context) {
     }
 
     private fun acctNames(): Map<String, String> =
-        HashMap<String, String>().apply { put("kb", "KB"); MoneyBills.accounts(ctx).forEach { put(it.optString("id"), it.optString("name")) } }
+        HashMap<String, String>().apply { put("kb", MoneyBills.kbName(ctx)); MoneyBills.accounts(ctx).forEach { put(it.optString("id"), it.optString("name")) } }
 
     private fun moneyList(a: JSONObject): String {
         val all = moneyItems()
