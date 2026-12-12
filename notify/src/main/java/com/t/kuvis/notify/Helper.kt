@@ -67,7 +67,7 @@ class HelperProvider : ContentProvider() {
                 "status" -> {
                     out.putBoolean("enabled", HelperListener.enabled(ctx))
                     out.putBoolean("connected", HelperListener.instance != null)
-                    out.putInt("version", 5)
+                    out.putInt("version", 6)
                 }
                 "list" -> out.putString("text", Notifs.read(ctx, arg ?: ""))
                 "reply" -> out.putString("text", Notifs.reply(ctx, extras?.getInt("index") ?: 0, extras?.getString("message") ?: ""))

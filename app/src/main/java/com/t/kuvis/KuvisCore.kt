@@ -157,6 +157,10 @@ class KuvisCore(private val act: Activity, private val panel: KuvisPanel, privat
                     prefs.p.edit().putBoolean("voiceAuto1", true).apply()
                 } catch (_: Exception) {}
                 ttsReady = true
+                // 대답 목소리를 '비서' 소리로 (T 2026-12-11 '목소리가 작아')
+                try { tts?.setAudioAttributes(android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build()) } catch (_: Exception) {}
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(id: String?) {
                         val r = utterRanges[id ?: ""] ?: return
@@ -191,7 +195,7 @@ class KuvisCore(private val act: Activity, private val panel: KuvisPanel, privat
     }
 
     /** 대화 창이 가려짐: 하던 것 멈추고 기다림 */
-    fun halt() { halted = true; interrupt(); setState("idle") }
+    fun halt() { halted = true; interrupt(); voiceBoost(false); setState("idle") }
 
     /** 다시 보임: 바로 듣기 */
     fun unhalt() { if (!halted) return; halted = false; if (!askingPermission) start() }
@@ -421,7 +425,8 @@ class KuvisCore(private val act: Activity, private val panel: KuvisPanel, privat
         tts?.setPitch(prefs.pitch)
         val id = "u${utterSeq++}"
         if (start >= 0) utterRanges[id] = Triple(start, end, viewBase)
-        tts?.speak(s, TextToSpeech.QUEUE_ADD, null, id)
+        voiceBoost(true)
+        tts?.speak(s, TextToSpeech.QUEUE_ADD, loud, id)
         // 말하는 동안에도 들어서 T가 끼어들 수 있게
         if (first && !halted) { bargeRetries = 0; startListening(barge = true) }
     }
@@ -442,11 +447,33 @@ class KuvisCore(private val act: Activity, private val panel: KuvisPanel, privat
         stopSpeaking()
         tts?.setSpeechRate(prefs.rate)
         tts?.setPitch(prefs.pitch)
-        tts?.speak(t, TextToSpeech.QUEUE_FLUSH, null, "quick")
+        voiceBoost(true)
+        tts?.speak(t, TextToSpeech.QUEUE_FLUSH, loud, "quick")
+    }
+
+    // 말할 때 소리 키우기: 미디어 소리가 70%보다 작으면 말하는 동안만 70%로, 끝나면 원래대로
+    private val loud = android.os.Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1f) }
+    private var boostSaved = -1; private var boostSet = -1
+    private fun voiceBoost(on: Boolean) {
+        try {
+            val am = act.getSystemService(android.media.AudioManager::class.java)
+            val st = android.media.AudioManager.STREAM_MUSIC
+            if (on) {
+                if (boostSaved >= 0) return
+                val max = am.getStreamMaxVolume(st); val cur = am.getStreamVolume(st)
+                val want = (max * 0.7f).toInt()
+                if (cur in 1 until want) { boostSaved = cur; boostSet = want; am.setStreamVolume(st, want, 0) }
+            } else if (boostSaved >= 0) {
+                // T가 그사이 소리를 직접 바꿨으면 건드리지 않음
+                if (am.getStreamVolume(st) == boostSet) am.setStreamVolume(st, boostSaved, 0)
+                boostSaved = -1; boostSet = -1
+            }
+        } catch (_: Exception) {}
     }
 
     private fun finishTurn() {
         if (state != "speaking" && state != "thinking") return
+        voiceBoost(false)
         streamDone = false
         panel.replyDone()
         bargeMode = false

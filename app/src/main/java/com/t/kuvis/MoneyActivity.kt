@@ -131,12 +131,49 @@ class MoneyActivity : Activity() {
             NotifyHelper.moneyAccounts(this, a.toString())
             // 국민은행 통장이 여럿(개인 217·지부 438): 'KB'로 들어온 내역 중 원문에 다른 통장 끝자리가 있으면 그 통장으로 옮김 (도우미 옛 버전도 바로잡힘)
             fixKbAccounts(kb)
+            fixHelperItems(kb)
         }
         acct = getSharedPreferences(PREF, MODE_PRIVATE).getString("curAcct", "kb") ?: "kb"
         if (acct != "kb" && MoneyBills.accounts(this).none { it.optString("id") == acct }) acct = "kb"
-        allItems = (kb + manual()).sortedByDescending { it.optLong("time") }
+        allItems = (kb.filter { !it.optBoolean("_gone") } + manual()).sortedByDescending { it.optLong("time") }
         items = allItems.filter { it.optString("acct", "kb") == acct }
         draw(v, helperErr)
+    }
+
+    /**
+     * 도우미가 잘못 받은 것 바로잡기 (도우미를 다시 깔지 않아도):
+     * ① '매일 잔액 알림 — 잔액이 490,000원 줄었어요' 같은 하루 요약은 거래가 아니라 지움 (T 2026-12-11 '48만원')
+     * ② 국민은행 기업 '입출금통지'(지부): 사용처가 '통지'로 잘못 들어간 것 → 계좌번호 뒤~금액 앞 글자로, 입금/출금은 직전 잔액과 비교
+     */
+    private fun fixHelperItems(kb: List<JSONObject>) {
+        val summary = Regex("매일\\s*잔액|잔액이\\s*[\\d,]+\\s*원\\s*(줄었|늘었)|계좌별\\s*잔액")
+        for (e in kb) if (summary.containsMatchIn(e.optString("raw"))) {
+            if (NotifyHelper.moneyDelete(this, e.optString("id"))) e.put("_gone", true)
+        }
+        val notice = Regex("\\*{2,}\\d{2,4}\\s+(.+?)\\s+(\\d{1,3}(?:,\\d{3})+|\\d+)\\s*원?\\s*잔액")
+        val byAcct = kb.filter { !it.optBoolean("_gone") }.groupBy { it.optString("acct", "kb") }
+        for ((_, l) in byAcct) {
+            var prev: Long? = null
+            for (e in l.sortedBy { it.optLong("time") }) {
+                val raw = e.optString("raw")
+                val m = if (raw.contains("통지")) notice.find(raw) else null
+                if (m != null && e.optBoolean("noticeFixed").not()) {
+                    val place = m.groupValues[1].trim().take(24)
+                    val amt = m.groupValues[2].replace(",", "").toLongOrNull()
+                    val bal = if (e.has("balance")) e.getLong("balance") else null
+                    var dir = e.optString("dir")
+                    if (amt != null && bal != null && prev != null) {
+                        if (prev + amt == bal) dir = "in" else if (prev - amt == bal) dir = "out"
+                    } else if (Regex("이자|입금|급여|환급|정산|반환").containsMatchIn(place)) dir = "in"
+                    val p = JSONObject().put("place", place).put("dir", dir).put("noticeFixed", true)
+                    if (amt != null) p.put("amount", amt)
+                    if (NotifyHelper.moneyPatch(this, e.optString("id"), p.toString())) {
+                        e.put("place", place); e.put("dir", dir); e.put("noticeFixed", true); amt?.let { e.put("amount", it) }
+                    }
+                }
+                if (e.has("balance")) prev = e.getLong("balance")
+            }
+        }
     }
 
     private fun fixKbAccounts(kb: List<JSONObject>) {
@@ -165,7 +202,10 @@ class MoneyActivity : Activity() {
     }
 
     // ------------------------------------------------------------------ 화면
+    private var lastV = 0; private var lastErr: String? = null
+    private fun redrawAll() = draw(lastV, lastErr)
     private fun draw(helperVersion: Int, helperErr: String?) {
+        lastV = helperVersion; lastErr = helperErr
         box.removeAllViews()
 
         // 제목 줄
@@ -232,8 +272,15 @@ class MoneyActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             background = rounded(C.panel, dpf(18f)); setPadding(dp(10), dp(10), dp(10), dp(10))
         }
-        sum.addView(stat("${month + 1}월 수입", "+" + won(inSum), C.green), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
-        sum.addView(stat("${month + 1}월 지출", "−" + won(outSum), red), LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(5) })
+        // 누르면 입금만/출금만, 다시 누르면 전체 (T 2026-12-11). 고른 칸은 테두리
+        sum.addView(stat("${month + 1}월 수입", "+" + won(inSum), C.green).apply {
+            if (filter == Filter.IN) background = rounded(C.bg, dpf(14f), dp(2), C.green)
+            setOnClickListener { filter = if (filter == Filter.IN) Filter.ALL else Filter.IN; groupFilter = null; redrawAll() }
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+        sum.addView(stat("${month + 1}월 지출", "−" + won(outSum), red).apply {
+            if (filter == Filter.OUT) background = rounded(C.bg, dpf(14f), dp(2), red)
+            setOnClickListener { filter = if (filter == Filter.OUT) Filter.ALL else Filter.OUT; groupFilter = null; redrawAll() }
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(5) })
         box.addView(sum, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
 
         drawBills()
@@ -302,7 +349,12 @@ class MoneyActivity : Activity() {
                 f == Filter.GROUP && filter == f && groupFilter != null -> groupFilter!!
                 else -> f.label
             }
-            chips.addView(chip(label, filter == f) { filter = f; if (f != Filter.GROUP) groupFilter = null; drawList() })
+            chips.addView(chip(label, filter == f) {
+                val wasCard = filter == Filter.IN || filter == Filter.OUT
+                filter = f; if (f != Filter.GROUP) groupFilter = null
+                // 입금만/출금만은 위 수입·지출 칸 테두리와 같이 움직임
+                if (wasCard || f == Filter.IN || f == Filter.OUT) redrawAll() else drawList()
+            })
         }
 
         listBox.removeAllViews()

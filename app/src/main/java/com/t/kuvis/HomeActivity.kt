@@ -351,6 +351,7 @@ class HomeActivity : Activity() {
     fun refreshAll() {
         calendarW.refresh(); weatherW.refresh(); todoW.refresh(); memoW.refresh()
         if (::timetableW.isInitialized) timetableW.refresh()
+        addClaudeVoiceOnce()
         renderGrids()
         drawDock()
         if (::scenePage.isInitialized) scenePage.refreshDock()
@@ -444,11 +445,18 @@ class HomeActivity : Activity() {
     /** 3번 장: 위쪽 할 일 + 메모 나란히, 아래 시간표 */
     private fun buildPage3(): View {
         page3 = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(6), dp(8), dp(6)) }
-        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        // 메모(위)와 할 일(아래)을 한 카드로 (T 2026-12-11)
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(C.card, dpf(22f))
+            setPadding(dp(12), dp(10), dp(12), dp(8))
+        }
         (todoW.parent as? ViewGroup)?.removeView(todoW)
         (memoW.parent as? ViewGroup)?.removeView(memoW)
-        top.addView(todoW, LinearLayout.LayoutParams(0, MATCH, 1f).apply { rightMargin = dp(4) })
-        top.addView(memoW, LinearLayout.LayoutParams(0, MATCH, 1f).apply { leftMargin = dp(4) })
+        top.addView(memoW, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        top.addView(View(this).apply { setBackgroundColor(Color.argb(50, 255, 255, 255)) },
+            LinearLayout.LayoutParams(MATCH, maxOf(1, dp(1) / 2)).apply { topMargin = dp(6); bottomMargin = dp(2) })
+        top.addView(todoW, LinearLayout.LayoutParams(MATCH, 0, 1f))
         page3.addView(top, LinearLayout.LayoutParams(MATCH, 0, 1f))
         timetableW = TimetableCard(this)
         page3.addView(timetableW, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(10) })
@@ -643,7 +651,7 @@ class HomeActivity : Activity() {
         val items = mutableListOf<String>()
         if (missing.isNotEmpty()) items.add("쿠비스 위젯 추가")
         items.add("다른 앱 위젯 추가")
-        items.add("앱 아이콘 추가"); items.add("배경화면 바꾸기"); items.add("쿠비스 설정"); items.add("홈 화면을 처음 배치로")
+        items.add("앱 아이콘 추가"); items.add("앱 바로가기 추가 (Claude 음성 등)"); items.add("배경화면 바꾸기"); items.add("쿠비스 설정"); items.add("홈 화면을 처음 배치로")
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setItems(items.toTypedArray()) { _, w ->
                 when (items[w]) {
@@ -658,6 +666,21 @@ class HomeActivity : Activity() {
                             .setTitle("홈에 놓을 앱")
                             .setItems(visible.map { it.label }.toTypedArray()) { _, k -> addAppToHome(grid.page, visible[k].pkg, cell) }
                             .show()
+                    }
+                    "앱 바로가기 추가 (Claude 음성 등)" -> {
+                        val all = Shortcuts.all(this)
+                        if (all.isEmpty()) { toast("넣을 수 있는 바로가기가 없어요. (쿠비스가 기본 홈 앱일 때만 보여요)"); return@setItems }
+                        val names = all.map { si ->
+                            val app = try { packageManager.getApplicationLabel(packageManager.getApplicationInfo(si.`package`, 0)).toString() } catch (_: Exception) { si.`package` }
+                            "$app · ${si.shortLabel ?: si.id}"
+                        }
+                        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                            .setTitle("홈에 놓을 바로가기")
+                            .setItems(names.toTypedArray()) { _, k ->
+                                val si = all[k]; val key = Shortcuts.key(si.`package`, si.id)
+                                Store(this).rawPut("scLabel_$key", if (Shortcuts.isClaudeVoice(si)) "Claude 음성" else (si.shortLabel?.toString() ?: si.id))
+                                if (HomeGrid.placeAnywhere(this, "shortcut", key, 1, 1, 1, 1, grid.page, cell)) renderGrids() else toast("빈 칸이 없어요.")
+                            }.show()
                     }
                     "배경화면 바꾸기" -> safeStart(Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), "배경화면"))
                     "쿠비스 설정" -> SettingsActivity.open(this)
@@ -686,6 +709,16 @@ class HomeActivity : Activity() {
             }
         }
         toast("이 화면에 빈 칸이 모자라요. 다른 걸 옮기거나 줄여 주세요.")
+    }
+
+    /** 한 번만: Claude 앱의 '음성 대화' 바로가기가 있으면 달력 장 빈 칸에 놓음 (T 2026-12-11). 없으면 다음에 다시 찾아봄 */
+    private fun addClaudeVoiceOnce() {
+        val st = Store(this)
+        if (st.rawGet("claudeVoiceAdded") != null) return
+        val si = Shortcuts.claudeVoice(this) ?: return
+        val key = Shortcuts.key(si.`package`, si.id)
+        st.rawPut("scLabel_$key", "Claude 음성")
+        if (HomeGrid.items(this, 0).any { it.pkg == key } || HomeGrid.placeAnywhere(this, "shortcut", key, 1, 1, 1, 1, 0)) st.rawPut("claudeVoiceAdded", "1")
     }
 
     private fun addAppToHome(page: Int, pkg: String, cell: Pair<Int, Int>?) {

@@ -161,6 +161,8 @@ object Money {
         if (raw.isEmpty()) return
         // 돈 얘기가 아닌 알림(광고·로그인 등)은 건너뜀
         if (!Regex("입금|출금|승인|결제|이체|지급|취소|잔액").containsMatchIn(raw)) return
+        // '매일 잔액 알림 — 잔액이 490,000원 줄었어요' 같은 하루 요약은 거래가 아님 (T 2026-12-11)
+        if (isSummary(raw)) return
         // 카카오뱅크는 등록한 통장(예: 군디)만. 다른 카카오뱅크 계좌 알림은 건너뜀
         val account = if (kakao) (matchAccount(ctx, raw) ?: return) else matchAccount(ctx, raw, "kb")   // KB: 끝자리 맞는 통장(예: 지부 438), 없으면 기본(개인)
         val acct = account?.optString("id") ?: "kb"
@@ -173,9 +175,18 @@ object Money {
             if (key in seen) return   // 같은 알림이 다시 올라온 것
             sp.edit().putString(KEY_SEEN, (seen.takeLast(400) + key).joinToString(",")).apply()
 
-            val p = parse(raw)
+            var p = parse(raw)
             val time = sbn.postTime.takeIf { it > 0 } ?: System.currentTimeMillis()
             val list = all(ctx)
+            // 방향을 글자로 모를 때(입출금통지): 같은 통장 직전 잔액과 비교
+            if (!p.sure && p.amount != null && p.balance != null) {
+                val prev = list.filter { it.optString("acct", "kb") == acct && it.has("balance") && it.optLong("time") < time }
+                    .maxByOrNull { it.optLong("time") }?.optLong("balance")
+                if (prev != null) {
+                    val d = when { prev + p.amount!! == p.balance -> "in"; prev - p.amount!! == p.balance -> "out"; else -> p.dir }
+                    p = Parsed(p.amount, d, p.balance, p.place)
+                }
+            }
             // 같은 거래가 다른 KB 앱에서 또 온 경우(예: 스타뱅킹 + KB Pay) → 하나로 합침
             if (p.amount != null) {
                 val dup = list.firstOrNull {
@@ -210,9 +221,19 @@ object Money {
     }
 
     // ---------------------------------------------------------------- 글자 읽기
-    class Parsed(val amount: Long?, val dir: String, val balance: Long?, val place: String)
+    class Parsed(val amount: Long?, val dir: String, val balance: Long?, val place: String, val sure: Boolean = true)
 
     private val NUM = "\\d{1,3}(?:,\\d{3})+|\\d+"
+
+    fun isSummary(raw: String) = Regex("매일\\s*잔액|잔액이\\s*[\\d,]+\\s*원\\s*(줄었|늘었)|계좌별\\s*잔액").containsMatchIn(raw)
+
+    /** 국민은행 기업 '입출금통지' 형식: '…***438 결산이자 376 잔액336,307' → (사용처, 금액). 아니면 null */
+    fun notice(raw: String): Pair<String, Long>? {
+        if (!raw.contains("통지")) return null
+        val m = Regex("\\*{2,}\\d{2,4}\\s+(.+?)\\s+($NUM)\\s*원?\\s*잔액").find(raw) ?: return null
+        val amt = num(m.groupValues[2]) ?: return null
+        return m.groupValues[1].trim().take(24) to amt
+    }
 
     fun parse(raw: String): Parsed {
         var s = raw
@@ -256,6 +277,11 @@ object Money {
             val side = (if (dir == "in") m.groupValues[1] else m.groupValues[2])
                 .replace(Regex("\\(\\s*\\d+\\s*\\)"), "").replace(Regex("(…|\\.\\.\\.)$"), "").trim()
             if (side.length >= 2) who = side.take(24)
+        }
+        // 국민은행 기업 '입출금통지': 사용처는 계좌번호 뒤 ~ 금액 앞, 방향은 글자로 모름(나중에 잔액으로 판단)
+        notice(raw)?.let { (pl, amt) ->
+            val d = if (Regex("이자|입금|급여|환급|정산|반환").containsMatchIn(pl)) "in" else "out"
+            return Parsed(amt, d, balance, pl, sure = false)
         }
         return Parsed(amount, dir, balance, who)
     }

@@ -99,9 +99,20 @@ class CalendarPage(home: HomeActivity) : Page(home) {
                 }
             }
         } catch (_: Exception) {}
-        android.os.Handler(android.os.Looper.getMainLooper()).apply {
-            postDelayed({ refresh() }, 3000); postDelayed({ refresh() }, 9000)
-        }
+        syncing = true; refresh()
+        ui.postDelayed({ refresh() }, 3000)
+        ui.postDelayed({ syncing = false; refresh() }, 12000)
+    }
+
+    // 캘린더가 바뀌면(동기화로 새 일정이 들어오면) 바로 다시 그림 — 버튼 누르고 기다리지 않게 (T 2026-12-11 '동기화 느림')
+    private val ui = android.os.Handler(android.os.Looper.getMainLooper())
+    private var syncing = false
+    private val redraw = Runnable { try { refresh() } catch (_: Exception) {} }
+    private val calObserver = object : android.database.ContentObserver(ui) {
+        override fun onChange(selfChange: Boolean) { ui.removeCallbacks(redraw); ui.postDelayed(redraw, 400) }
+    }
+    init {
+        try { home.contentResolver.registerContentObserver(CalendarContract.Events.CONTENT_URI, true, calObserver) } catch (_: Exception) {}
     }
     private var ym: YearMonth = YearMonth.now()
     private var selected: LocalDate = LocalDate.now()
@@ -158,12 +169,11 @@ class CalendarPage(home: HomeActivity) : Page(home) {
         // 날짜 줄 오른쪽에 작은 '동기화' 버튼 (T: 오늘 버튼과 따로)
         val dayHead = LinearLayout(home).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         dayHead.addView(home.txt(selected.format(f), 16f, C.text, bold = true), LinearLayout.LayoutParams(0, WRAP, 1f))
-        dayHead.addView(home.txt("⟳ 동기화", 12.5f, C.dim).apply {
+        dayHead.addView(home.txt(if (syncing) "⟳ 받는 중…" else "⟳ 동기화", 12.5f, if (syncing) C.text else C.dim).apply {
             setPadding(home.dp(10), home.dp(4), home.dp(10), home.dp(4))
             background = rounded(Color.argb(40, 255, 255, 255), home.dpf(10f))
             setOnClickListener {
-                android.widget.Toast.makeText(home, "동기화 중…", android.widget.Toast.LENGTH_SHORT).show()
-                syncNow()
+                if (!syncing) syncNow()
             }
         })
         list.addView(dayHead)
@@ -222,70 +232,69 @@ class CalendarPage(home: HomeActivity) : Page(home) {
         val H1 = maxOf(home.dp(17), kotlin.math.ceil(fs).toInt() + home.dp(2))
         val H2 = kotlin.math.ceil(fs * 1.95f).toInt() + home.dp(3)
         val GAP = home.dp(2); val BUDGET = home.dp(58)
-        // 1) 먼저 모든 일정을 한 줄로 배정(최대 3줄) — 일정이 빠지지 않는 게 우선
-        val maxLanes = 3
-        val lanes = mutableListOf<MutableList<Seg>>()
+        // 날짜 칸마다 쌓기 (T 2026-12-11): 각 일정은 자기가 걸친 날들 중 가장 많이 찬 높이 바로 아래에 붙음.
+        // 옆 날짜에 두 줄 막대가 있어도 내 칸에 빈 줄이 생기지 않음.
+        // 1) 모두 한 줄 높이로 놓아 보고 들어가는 것만 고름 — 일정이 빠지지 않는 게 우선
+        data class Put(val sg: Seg, val top: Int, val h: Int)
+        fun place(list: List<Seg>, height: (Seg) -> Int): Pair<List<Put>, List<Seg>> {
+            val fill = IntArray(7)
+            val out = mutableListOf<Put>(); val miss = mutableListOf<Seg>()
+            for (sg in list) {
+                val top = (sg.from..sg.to).maxOf { fill[it] }
+                var h = height(sg)
+                if (top + h > BUDGET && h > H1) h = H1
+                if (top + h > BUDGET) { miss.add(sg); continue }
+                out.add(Put(sg, top, h))
+                for (c in sg.from..sg.to) fill[c] = top + h + GAP
+            }
+            return out to miss
+        }
+        val (firstPass, missed) = place(segs) { H1 }
         val hidden = IntArray(7)
-        for (sg in segs) {
-            val lane = lanes.firstOrNull { l -> l.none { it.from <= sg.to && sg.from <= it.to } }
-            when {
-                lane != null -> lane.add(sg)
-                lanes.size < maxLanes -> lanes.add(mutableListOf(sg))
-                else -> for (c in sg.from..sg.to) hidden[c]++
-            }
-        }
-        // 2) 남는 공간이 있으면, 이름이 긴 일정이 있는 줄부터 두 줄로 키움
-        val laneH = MutableList(lanes.size) { H1 }
-        for (k in lanes.indices) {
-            if (lanes[k].any { twoLine(it) } && laneH.sumOf { it + GAP } - laneH[k] + H2 <= BUDGET) laneH[k] = H2
-        }
-        val bars = LinearLayout(home).apply { orientation = LinearLayout.VERTICAL; setPadding(0, home.dp(28), 0, 0) }
-        for ((li, l) in lanes.withIndex()) {
-            val lh = laneH[li]
-            // 글씨 밑줄 맞추기(baseline)를 끄고 위쪽에 맞춤 — 안 그러면 한 줄 막대 옆 두 줄 막대가 아래로 밀려 잘림
+        for (sg in missed) for (c in sg.from..sg.to) hidden[c]++
+        // 2) 들어간 일정만 다시 놓되, 이름이 긴 것은 자리가 되면 두 줄 (안 되면 한 줄)
+        val keep = firstPass.map { it.sg }
+        val (second, lost) = place(keep) { if (twoLine(it)) H2 else H1 }
+        val puts = if (lost.isEmpty()) second else firstPass
+        val bars = FrameLayout(home).apply { setPadding(0, home.dp(28), 0, 0) }
+        for (pt in puts) {
+            val sg = pt.sg; val barH = pt.h
             val row = LinearLayout(home).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false; gravity = Gravity.TOP }
-            var col = 0
-            for (sg in l.sortedBy { it.from }) {
-                // 줄이 두 줄 높이여도, 이 일정 이름이 한 줄에 들어가면 막대는 한 줄 높이 그대로
-                val barH = if (lh >= H2 && twoLine(sg)) H2 else H1
-                if (sg.from > col) row.addView(View(home), LinearLayout.LayoutParams(0, 1, (sg.from - col).toFloat()))
-                val contL = sg.e.startDate.isBefore(d0); val contR = sg.e.endDate.isAfter(d6)
-                val r = home.dpf(3f)
-                row.addView(TextView(home).apply {
-                    text = sg.e.title; textSize = 11.5f
-                    // 밝은(파스텔) 막대엔 진한 글씨, 어두운 막대엔 흰 글씨
-                    val c = sg.e.color
-                    val lum = (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) / 255
-                    setTextColor(if (lum > 0.62) Color.rgb(40, 40, 48) else Color.WHITE)
-                    includeFontPadding = false
-                    maxLines = if (barH >= H2) 2 else 1; ellipsize = TextUtils.TruncateAt.END
-                    setLineSpacing(0f, 0.95f)
-                    setPadding(home.dp(2), 0, home.dp(1), 0)
-                    // 한 줄 막대인데 글씨가 조금 넘치면 그 막대만 글씨를 살짝 줄여 맞춤 (최소 10sp)
-                    if (barH < H2) {
-                        val need = tp.measureText(sg.e.title); val room = avail(sg)
-                        if (need > room) setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, maxOf(tp.textSize * room / need, tp.textSize * 10f / 11.5f))
-                    }
-                    // 여러 날 이어지는 일정은 이름을 막대 가운데에
-                    gravity = if (sg.to > sg.from) Gravity.CENTER else Gravity.CENTER_VERTICAL
-                    background = android.graphics.drawable.GradientDrawable().apply {
-                        setColor(sg.e.color)
-                        cornerRadii = floatArrayOf(if (contL) 0f else r, if (contL) 0f else r, if (contR) 0f else r, if (contR) 0f else r,
-                            if (contR) 0f else r, if (contR) 0f else r, if (contL) 0f else r, if (contL) 0f else r)
-                    }
-                }, LinearLayout.LayoutParams(0, barH, (sg.to - sg.from + 1).toFloat()).apply {
-                    leftMargin = if (contL) 0 else home.dp(1); rightMargin = if (contR) 0 else home.dp(1)
-                })
-                col = sg.to + 1
-            }
-            if (col < 7) row.addView(View(home), LinearLayout.LayoutParams(0, 1, (7 - col).toFloat()))
-            bars.addView(row, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = home.dp(2) })
+            if (sg.from > 0) row.addView(View(home), LinearLayout.LayoutParams(0, 1, sg.from.toFloat()))
+            val contL = sg.e.startDate.isBefore(d0); val contR = sg.e.endDate.isAfter(d6)
+            val r = home.dpf(3f)
+            row.addView(TextView(home).apply {
+                text = sg.e.title; textSize = 11.5f
+                // 밝은(파스텔) 막대엔 진한 글씨, 어두운 막대엔 흰 글씨
+                val c = sg.e.color
+                val lum = (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) / 255
+                setTextColor(if (lum > 0.62) Color.rgb(40, 40, 48) else Color.WHITE)
+                includeFontPadding = false
+                maxLines = if (barH >= H2) 2 else 1; ellipsize = TextUtils.TruncateAt.END
+                setLineSpacing(0f, 0.95f)
+                setPadding(home.dp(2), 0, home.dp(1), 0)
+                // 한 줄 막대인데 글씨가 조금 넘치면 그 막대만 글씨를 살짝 줄여 맞춤 (최소 10sp)
+                if (barH < H2) {
+                    val need = tp.measureText(sg.e.title); val room = avail(sg)
+                    if (need > room) setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, maxOf(tp.textSize * room / need, tp.textSize * 10f / 11.5f))
+                }
+                gravity = if (sg.to > sg.from) Gravity.CENTER else Gravity.CENTER_VERTICAL
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(sg.e.color)
+                    cornerRadii = floatArrayOf(if (contL) 0f else r, if (contL) 0f else r, if (contR) 0f else r, if (contR) 0f else r,
+                        if (contR) 0f else r, if (contR) 0f else r, if (contL) 0f else r, if (contL) 0f else r)
+                }
+            }, LinearLayout.LayoutParams(0, barH, (sg.to - sg.from + 1).toFloat()).apply {
+                leftMargin = if (contL) 0 else home.dp(1); rightMargin = if (contR) 0 else home.dp(1)
+            })
+            if (sg.to < 6) row.addView(View(home), LinearLayout.LayoutParams(0, 1, (6 - sg.to).toFloat()))
+            bars.addView(row, FrameLayout.LayoutParams(MATCH, WRAP).apply { topMargin = home.dp(2) + pt.top })
         }
         if (hidden.any { it > 0 }) {
             val more = LinearLayout(home).apply { orientation = LinearLayout.HORIZONTAL }
             for (c in 0 until 7) more.addView(home.txt(if (hidden[c] > 0) "+${hidden[c]}" else "", 11f, C.dim, gravity = Gravity.CENTER),
                 LinearLayout.LayoutParams(0, WRAP, 1f))
-            bars.addView(more)
+            bars.addView(more, FrameLayout.LayoutParams(MATCH, WRAP).apply { topMargin = home.dp(2) + BUDGET })
         }
         // 막대는 누르기를 가로채지 않음 → 아래 날짜 칸이 눌림
         frame.addView(bars, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -389,27 +398,33 @@ class MemoPage(home: HomeActivity) : Page(home) {
 
     override fun refresh() {
         body.removeAllViews()
+        // 3번 장: 메모(위)와 할 일(아래)이 한 카드 — 그래서 여기엔 카드 배경 없이, 글씨는 작게 (T 2026-12-11)
         val head = LinearLayout(home).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = rounded(C.card, home.dpf(22f))
-            setPadding(home.dp(16), home.dp(10), home.dp(8), home.dp(10))
+            setPadding(home.dp(4), home.dp(2), 0, home.dp(2))
         }
-        head.addView(home.txt("메모", 18f, C.text, bold = true), LinearLayout.LayoutParams(0, WRAP, 1f))
+        head.addView(home.txt("메모", 17f, C.text, bold = true), LinearLayout.LayoutParams(0, WRAP, 1f))
         head.addView(iconBtn("+") { edit(null) })
-        body.addView(head, lp(4))
+        body.addView(head, lp(0))
 
         val memos = store.memos()
-        for (m in memos) {
-            val c = card().apply { setOnClickListener { edit(m) } }
+        if (memos.isEmpty()) body.addView(home.txt("메모가 없어요. + 로 적어 보세요.", 12.5f, C.dim).apply { setPadding(home.dp(4), home.dp(4), 0, 0) })
+        for ((i, m) in memos.withIndex()) {
+            val c = LinearLayout(home).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(home.dp(10), home.dp(7), home.dp(10), home.dp(7))
+                background = rounded(Color.argb(28, 255, 255, 255), home.dpf(12f))
+                setOnClickListener { edit(m) }
+            }
             val lines = m.text.trim().lines()
-            c.addView(home.txt((if (m.pinned) "📌 " else "") + lines.first(), 16f, C.text, bold = true).apply {
+            c.addView(home.txt((if (m.pinned) "📌 " else "") + lines.first(), 14f, C.text, bold = true).apply {
                 maxLines = 2; ellipsize = TextUtils.TruncateAt.END
             })
             val rest = lines.drop(1).joinToString("\n").trim()
-            if (rest.isNotEmpty()) c.addView(home.txt(rest, 14f, C.text).apply {
-                maxLines = 8; ellipsize = TextUtils.TruncateAt.END; setPadding(0, home.dp(4), 0, 0)
+            if (rest.isNotEmpty()) c.addView(home.txt(rest, 12.5f, C.text).apply {
+                maxLines = 6; ellipsize = TextUtils.TruncateAt.END; setPadding(0, home.dp(2), 0, 0)
             })
-            body.addView(c, lp(10))
+            body.addView(c, lp(if (i == 0) 4 else 6))
         }
     }
 

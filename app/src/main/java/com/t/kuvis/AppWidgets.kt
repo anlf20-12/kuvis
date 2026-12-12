@@ -92,6 +92,20 @@ object Shortcuts {
     fun label(ctx: Context, key: String): String =
         Store(ctx).rawGet("scLabel_$key") ?: find(ctx, key)?.shortLabel?.toString() ?: pkgOf(key)
 
+    /** 휴대폰에 깔린 앱들의 바로가기(앱 아이콘 길게 누르면 나오는 것) — Claude 음성 대화를 맨 앞에 */
+    fun all(ctx: Context): List<ShortcutInfo> = try {
+        val q = LauncherApps.ShortcutQuery()
+            .setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
+        (la(ctx).getShortcuts(q, Process.myUserHandle()) ?: emptyList()).filter { it.isEnabled }
+            .distinctBy { key(it.`package`, it.id) }
+            .sortedWith(compareByDescending<ShortcutInfo> { isClaudeVoice(it) }.thenBy { it.`package` })
+    } catch (_: Exception) { emptyList() }
+
+    const val CLAUDE = "com.anthropic.claude"
+    fun isClaudeVoice(si: ShortcutInfo) = si.`package` == CLAUDE &&
+        Regex("voice|음성|talk|대화", RegexOption.IGNORE_CASE).containsMatchIn(si.id + " " + (si.shortLabel ?: "") + " " + (si.longLabel ?: ""))
+    fun claudeVoice(ctx: Context): ShortcutInfo? = all(ctx).firstOrNull { isClaudeVoice(it) }
+
     fun start(ctx: Context, key: String) {
         try { la(ctx).startShortcut(pkgOf(key), key.substringAfter('|'), null, null, Process.myUserHandle()) }
         catch (e: Exception) { Toast.makeText(ctx, "바로가기를 열 수 없어요.", Toast.LENGTH_SHORT).show() }

@@ -11,8 +11,8 @@ android {
         applicationId = "com.t.kuvis.notify"
         minSdk = 26
         targetSdk = 34
-        versionCode = 6
-        versionName = "5.0"
+        versionCode = 7
+        versionName = "6.0"
     }
 
     // 쿠비스 본체와 같은 서명 키 (본체만 이 앱에 접근할 수 있게 확인하는 데 씀)

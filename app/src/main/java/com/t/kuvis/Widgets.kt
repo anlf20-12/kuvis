@@ -346,6 +346,9 @@ class TodoWidget(home: HomeActivity) : Page(home) {
     private val todoBox = card()
 
     init {
+        // 3번 장에서 메모와 한 카드로 합침 (T 2026-12-11) — 자기 카드 배경은 없앰
+        todoBox.background = null
+        todoBox.setPadding(home.dp(4), home.dp(6), home.dp(4), home.dp(4))
         body.addView(todoBox, LinearLayout.LayoutParams(MATCH, WRAP))
     }
 
