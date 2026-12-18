@@ -47,6 +47,12 @@ abstract class Page(val home: HomeActivity) : ScrollView(home) {
 
     abstract fun refresh()
 
+    /** false면 스스로 스크롤하지 않음 (3번 장처럼 바깥 스크롤 안에 넣을 때) */
+    var scrollable = true
+    override fun onInterceptTouchEvent(ev: android.view.MotionEvent): Boolean = scrollable && super.onInterceptTouchEvent(ev)
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(ev: android.view.MotionEvent): Boolean = scrollable && super.onTouchEvent(ev)
+
     protected fun card(): LinearLayout = LinearLayout(home).apply {
         orientation = LinearLayout.VERTICAL
         background = rounded(C.card, home.dpf(22f))
@@ -409,7 +415,15 @@ class MemoPage(home: HomeActivity) : Page(home) {
 
         val memos = store.memos()
         if (memos.isEmpty()) body.addView(home.txt("메모가 없어요. + 로 적어 보세요.", 12.5f, C.dim).apply { setPadding(home.dp(4), home.dp(4), 0, 0) })
-        for ((i, m) in memos.withIndex()) {
+        // 메모 쪽지는 왼쪽·오른쪽 두 줄로 — 새 쪽지는 더 짧은 쪽에 (T 2026-12-18, 구글 Keep처럼)
+        val cols = LinearLayout(home).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false }
+        val colL = LinearLayout(home).apply { orientation = LinearLayout.VERTICAL }
+        val colR = LinearLayout(home).apply { orientation = LinearLayout.VERTICAL }
+        cols.addView(colL, LinearLayout.LayoutParams(0, WRAP, 1f).apply { rightMargin = home.dp(3) })
+        cols.addView(colR, LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = home.dp(3) })
+        if (memos.isNotEmpty()) body.addView(cols, lp(4))
+        var hL = 0; var hR = 0
+        for (m in memos) {
             val c = LinearLayout(home).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(home.dp(10), home.dp(7), home.dp(10), home.dp(7))
@@ -424,7 +438,11 @@ class MemoPage(home: HomeActivity) : Page(home) {
             if (rest.isNotEmpty()) c.addView(home.txt(rest, 12.5f, C.text).apply {
                 maxLines = 6; ellipsize = TextUtils.TruncateAt.END; setPadding(0, home.dp(2), 0, 0)
             })
-            body.addView(c, lp(if (i == 0) 4 else 6))
+            // 높이 어림: 제목 1~2줄 + 나머지 줄(최대 6줄), 반 칸 너비라 한 줄 ≈ 11자
+            val est = 2 + lines.drop(1).sumOf { 1 + it.length / 11 }.coerceAtMost(6) + lines.first().length / 11
+            val toLeft = hL <= hR
+            (if (toLeft) colL else colR).addView(c, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = home.dp(6) })
+            if (toLeft) hL += est + 1 else hR += est + 1
         }
     }
 

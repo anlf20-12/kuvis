@@ -236,6 +236,7 @@ class HomeActivity : Activity() {
         if (goHomeOnResume) { goHomeOnResume = false; pager.postDelayed({ slideHome() }, 120) }
         refreshAll()
         Updater.checkQuietly(this)
+        SheetSync.pushQuietly(this)
         Hotword.sync(this)
         // T 날씨 앱 위젯을 안 보이게 띄워 두고 글자를 읽음 (처음 한 번 허용을 물을 수 있음)
         if (::wxHolder.isInitialized) try { WeatherReader.ensure(this, wxHolder) } catch (_: Exception) {}
@@ -445,7 +446,11 @@ class HomeActivity : Activity() {
     /** 3번 장: 위쪽 할 일 + 메모 나란히, 아래 시간표 */
     private fun buildPage3(): View {
         page3 = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(6), dp(8), dp(6)) }
-        // 메모(위)와 할 일(아래)을 한 카드로 (T 2026-12-11)
+        // 메모(위)와 할 일(아래)을 한 카드로 (T 2026-12-11). 할 일은 메모 바로 밑에 이어 붙고,
+        // 카드는 내용 길이만큼만 — 아래는 배경이 보임. 길면 카드째 스크롤 (T 2026-12-12)
+        memoW.scrollable = false; todoW.scrollable = false
+        memoW.isFillViewport = false; todoW.isFillViewport = false
+        val scroll = android.widget.ScrollView(this).apply { isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER }
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(C.card, dpf(22f))
@@ -453,11 +458,12 @@ class HomeActivity : Activity() {
         }
         (todoW.parent as? ViewGroup)?.removeView(todoW)
         (memoW.parent as? ViewGroup)?.removeView(memoW)
-        top.addView(memoW, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        top.addView(memoW, LinearLayout.LayoutParams(MATCH, WRAP))
         top.addView(View(this).apply { setBackgroundColor(Color.argb(50, 255, 255, 255)) },
             LinearLayout.LayoutParams(MATCH, maxOf(1, dp(1) / 2)).apply { topMargin = dp(6); bottomMargin = dp(2) })
-        top.addView(todoW, LinearLayout.LayoutParams(MATCH, 0, 1f))
-        page3.addView(top, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        top.addView(todoW, LinearLayout.LayoutParams(MATCH, WRAP))
+        scroll.addView(top, FrameLayout.LayoutParams(MATCH, WRAP))
+        page3.addView(scroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
         timetableW = TimetableCard(this)
         page3.addView(timetableW, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(10) })
         return page3

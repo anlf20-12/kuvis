@@ -89,6 +89,7 @@ class MoneyActivity : Activity() {
     override fun onResume() {
         super.onResume()
         load()
+        SheetSync.pushQuietly(this)
     }
 
     // ------------------------------------------------------------------ 읽기 · 저장
@@ -100,6 +101,7 @@ class MoneyActivity : Activity() {
     private fun saveManual(l: List<JSONObject>) {
         val a = JSONArray(); l.forEach { a.put(it) }
         getSharedPreferences(PREF, MODE_PRIVATE).edit().putString("list", a.toString()).apply()
+        SheetSync.pushQuietly(this, force = true)
     }
 
     /** 내역 일부 고치기 (null 값은 지움) — 직접 넣은 건 쿠비스 안, KB 건 도우미 */
@@ -110,7 +112,7 @@ class MoneyActivity : Activity() {
             for (k in p.keys()) { if (p.isNull(k)) m.remove(k) else m.put(k, p.get(k)) }
             saveManual(l); return true
         }
-        return NotifyHelper.moneyPatch(this, e.optString("id"), p.toString())
+        return NotifyHelper.moneyPatch(this, e.optString("id"), p.toString()).also { if (it) SheetSync.pushQuietly(this, force = true) }
     }
 
     private fun load() {
@@ -215,7 +217,11 @@ class MoneyActivity : Activity() {
         }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(10) })
         top.addView(txt("돈 메모", 26f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
         top.addView(txt("⚙", 20f, C.dim, gravity = Gravity.CENTER).apply {
-            setOnClickListener { manageMemos() }
+            setOnClickListener {
+                val sheet = if (SheetSync.url(this@MoneyActivity).isBlank()) "구글 시트 연결 (DSM 통장장부)" else "구글 시트 연결 — 지금 보내기·주소 바꾸기"
+                AlertDialog.Builder(this@MoneyActivity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setItems(arrayOf("빠른 메모·자동 메모", sheet)) { _, w -> if (w == 0) manageMemos() else sheetDialog() }.show()
+            }
         }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(6) })
         top.addView(txt("+ 직접 추가", 14f, C.text, bold = true).apply {
             background = rounded(C.panel, dpf(18f), dp(1), C.line)
@@ -553,6 +559,34 @@ class MoneyActivity : Activity() {
     }
 
     // ------------------------------------------------------------------ 빠른 메모 · 고정 메모 관리
+    /** 지부·캠퍼스(군디) 내역을 구글 시트 'DSM 통장장부'의 '돈메모' 탭으로 (T 2026-12-18) */
+    private fun sheetDialog() {
+        val et = EditText(this).apply {
+            setText(SheetSync.url(this@MoneyActivity)); hint = "https://script.google.com/macros/s/…/exec?k=…"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI; textSize = 13f
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0)
+            addView(txt("지부·캠퍼스(군디) 통장 내역과 메모를 시트 '돈메모' 탭으로 바로 보내요. 개인 통장은 안 보내요. Claude가 알려 준 주소를 붙여 넣어 주세요.", 13f, C.dim))
+            addView(et)
+            SheetSync.lastResult(this@MoneyActivity).takeIf { it.isNotBlank() }?.let { addView(txt("마지막: $it", 12f, C.dim).apply { setPadding(0, dp(6), 0, 0) }) }
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("구글 시트 연결").setView(wrap)
+            .setPositiveButton("저장하고 보내기") { _, _ ->
+                val u = et.text.toString().trim()
+                if (u != SheetSync.url(this)) SheetSync.setUrl(this, u)
+                if (u.isBlank()) return@setPositiveButton
+                Toast.makeText(this, "시트로 보내는 중…", Toast.LENGTH_SHORT).show()
+                SheetSync.pushQuietly(this, force = true) { r -> Toast.makeText(this, "시트: $r", Toast.LENGTH_LONG).show() }
+            }
+            .setNeutralButton("다시 다 보내기") { _, _ ->
+                SheetSync.setUrl(this, et.text.toString().trim())
+                SheetSync.pushQuietly(this, force = true) { r -> Toast.makeText(this, "시트: $r", Toast.LENGTH_LONG).show() }
+            }
+            .setNegativeButton("닫기", null).show()
+    }
+
     private fun manageMemos() {
         if (!helperOk) { Toast.makeText(this, "알림 도우미를 설치한 뒤에 쓸 수 있어요.", Toast.LENGTH_LONG).show(); return }
         val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), dp(8)) }
