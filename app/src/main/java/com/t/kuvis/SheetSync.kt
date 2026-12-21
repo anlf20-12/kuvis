@@ -11,14 +11,16 @@ import java.util.Locale
 
 /**
  * 돈 메모 → 구글 시트 'DSM 통장장부'의 '돈메모' 탭 (T 2026-12-18)
- * 지부(국민 438)·캠퍼스(군디, 카카오 0938) 내역만 보냄. 개인 통장은 안 보냄.
+ * 지부(국민 438)·캠퍼스(군디, 카카오 0938)는 'DSM 통장장부'의 '돈메모' 탭, 개인 통장은 따로 '가계부' 시트로.
  * 시트에 붙은 Apps Script 웹앱 주소(비밀 열쇠 포함)는 휴대폰에만 저장 — 코드·저장소에는 절대 안 적음.
  * 바뀐 줄만 보냄(내용 지문 비교). 메모를 나중에 쓰거나 고치면 같은 id 줄이 고쳐짐.
  */
 object SheetSync {
     private const val PREF = "sheet_sync"
     /** 쿠비스 통장 id → 시트에 적을 이름 */
-    private val SEND = mapOf("jibu" to "지부", "gundi" to "캠퍼스")
+    private val SEND = mapOf("jibu" to "지부", "gundi" to "캠퍼스", "kb" to "개인")
+    /** 개인 통장은 DSM 장부와 완전히 따로, 새 구글 시트 '가계부'로 (T 2026-12-21) */
+    private fun book(acct: String) = if (acct == "kb") "personal" else "dsm"
 
     fun url(ctx: Context): String = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString("url", "") ?: ""
     fun setUrl(ctx: Context, u: String) {
@@ -54,6 +56,7 @@ object SheetSync {
             val a = JSONArray(ctx.getSharedPreferences("money_manual", Context.MODE_PRIVATE).getString("list", "[]"))
             for (i in 0 until a.length()) out.add(a.getJSONObject(i))
         } catch (_: Exception) {}
+        MoneyBills.fillBalance(ctx, "gundi", out)
         return out.filter { it.optString("acct", "kb") in SEND && it.has("amount") && it.optString("id").isNotBlank() }
     }
 
@@ -68,6 +71,7 @@ object SheetSync {
                 .put("id", e.optString("id"))
                 .put("date", df.format(t)).put("time", tf.format(t))
                 .put("acct", SEND[e.optString("acct", "kb")])
+                .put("book", book(e.optString("acct", "kb")))
                 .put("dir", if (e.optString("dir") == "in") "입금" else "출금")
                 .put("amount", e.optLong("amount"))
                 .put("place", e.optString("place"))

@@ -46,7 +46,11 @@ class MoneyActivity : Activity() {
         }
     }
 
-    private enum class Filter(val label: String) { ALL("전체"), EMPTY("메모 없음"), IN("입금만"), OUT("출금만"), GROUP("맡은 돈") }
+    // 아무것도 안 고른 게 전체(ALL). 칩은 '메모 없음'과 T가 쓴 메모들만, 입금만/출금만은 위 수입·지출 칸, 맡은 돈은 그 칸 (T 2026-12-22)
+    private enum class Filter(val label: String) { ALL("전체"), EMPTY("메모 없음"), IN("입금만"), OUT("출금만"), GROUP("맡은 돈"), MEMO("메모") }
+    private var memoFilter: String? = null
+    private lateinit var scroll: ScrollView
+    private val dayHeads = mutableListOf<Pair<Long, View>>()   // (그날 0시, 날짜 줄)
 
     private lateinit var box: LinearLayout
     private lateinit var chips: LinearLayout
@@ -77,7 +81,7 @@ class MoneyActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = C.bg
         window.navigationBarColor = C.bg
-        val scroll = ScrollView(this).apply { setBackgroundColor(C.bg); fitsSystemWindows = true }
+        scroll = ScrollView(this).apply { setBackgroundColor(C.bg); fitsSystemWindows = true }
         box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(16), dp(18), dp(32))
@@ -138,6 +142,8 @@ class MoneyActivity : Activity() {
         acct = getSharedPreferences(PREF, MODE_PRIVATE).getString("curAcct", "kb") ?: "kb"
         if (acct != "kb" && MoneyBills.accounts(this).none { it.optString("id") == acct }) acct = "kb"
         allItems = (kb.filter { !it.optBoolean("_gone") } + manual()).sortedByDescending { it.optLong("time") }
+        // 잔액이 알림에 없는 카카오 통장(캠퍼스=군디)은 기준 잔액에서 이어 계산
+        MoneyBills.accounts(this).filter { it.optString("bank", "kakao") == "kakao" }.forEach { MoneyBills.fillBalance(this, it.optString("id"), allItems) }
         items = allItems.filter { it.optString("acct", "kb") == acct }
         draw(v, helperErr)
     }
@@ -220,7 +226,9 @@ class MoneyActivity : Activity() {
             setOnClickListener {
                 val sheet = if (SheetSync.url(this@MoneyActivity).isBlank()) "구글 시트 연결 (DSM 통장장부)" else "구글 시트 연결 — 지금 보내기·주소 바꾸기"
                 AlertDialog.Builder(this@MoneyActivity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setItems(arrayOf("빠른 메모·자동 메모", sheet)) { _, w -> if (w == 0) manageMemos() else sheetDialog() }.show()
+                    .setItems(arrayOf("빠른 메모·자동 메모", sheet, "카카오 통장 잔액 맞추기")) { _, w ->
+                        when (w) { 0 -> manageMemos(); 1 -> sheetDialog(); else -> fixBalanceDialog() }
+                    }.show()
             }
         }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(6) })
         top.addView(txt("+ 직접 추가", 14f, C.text, bold = true).apply {
@@ -281,11 +289,11 @@ class MoneyActivity : Activity() {
         // 누르면 입금만/출금만, 다시 누르면 전체 (T 2026-12-11). 고른 칸은 테두리
         sum.addView(stat("${month + 1}월 수입", "+" + won(inSum), C.green).apply {
             if (filter == Filter.IN) background = rounded(C.bg, dpf(14f), dp(2), C.green)
-            setOnClickListener { filter = if (filter == Filter.IN) Filter.ALL else Filter.IN; groupFilter = null; redrawAll() }
+            setOnClickListener { filter = if (filter == Filter.IN) Filter.ALL else Filter.IN; groupFilter = null; memoFilter = null; redrawAll() }
         }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
         sum.addView(stat("${month + 1}월 지출", "−" + won(outSum), red).apply {
             if (filter == Filter.OUT) background = rounded(C.bg, dpf(14f), dp(2), red)
-            setOnClickListener { filter = if (filter == Filter.OUT) Filter.ALL else Filter.OUT; groupFilter = null; redrawAll() }
+            setOnClickListener { filter = if (filter == Filter.OUT) Filter.ALL else Filter.OUT; groupFilter = null; memoFilter = null; redrawAll() }
         }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(5) })
         box.addView(sum, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
 
@@ -303,7 +311,11 @@ class MoneyActivity : Activity() {
                 val r = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                     setPadding(0, dp(6), 0, dp(6))
-                    setOnClickListener { filter = Filter.GROUP; groupFilter = g; drawList() }
+                    if (filter == Filter.GROUP && groupFilter == g) background = rounded(C.bg, dpf(10f), dp(2), violet)
+                    setOnClickListener {
+                        if (filter == Filter.GROUP && groupFilter == g) { filter = Filter.ALL; groupFilter = null; memoFilter = null } else { filter = Filter.GROUP; groupFilter = g; memoFilter = null }
+                        redrawAll()
+                    }
                 }
                 r.addView(txt(g, 16f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
                 r.addView(txt(if (net < 0) "받을 돈 " + won(-net) else "남은 돈 " + won(net), 16f,
@@ -349,19 +361,17 @@ class MoneyActivity : Activity() {
     private fun drawList() {
         val empty = items.count { it.has("amount") && it.optString("memo").isBlank() }
         chips.removeAllViews()
-        for (f in Filter.values()) {
-            val label = when {
-                f == Filter.EMPTY && empty > 0 -> "${f.label} $empty"
-                f == Filter.GROUP && filter == f && groupFilter != null -> groupFilter!!
-                else -> f.label
-            }
-            chips.addView(chip(label, filter == f) {
-                val wasCard = filter == Filter.IN || filter == Filter.OUT
-                filter = f; if (f != Filter.GROUP) groupFilter = null
-                // 입금만/출금만은 위 수입·지출 칸 테두리와 같이 움직임
-                if (wasCard || f == Filter.IN || f == Filter.OUT) redrawAll() else drawList()
-            })
+        // 칩: '메모 없음' + T가 쓴 메모들(많이 쓴 순, 개수). 누르면 그것만, 다시 누르면 전체 (T 2026-12-22)
+        fun pick(f: Filter, m: String?) {
+            val wasOther = filter == Filter.IN || filter == Filter.OUT || filter == Filter.GROUP
+            if (filter == f && memoFilter == m) { filter = Filter.ALL; memoFilter = null } else { filter = f; memoFilter = m }
+            groupFilter = null
+            if (wasOther) redrawAll() else drawList()
         }
+        chips.addView(chip(if (empty > 0) "메모 없음 $empty" else "메모 없음", filter == Filter.EMPTY) { pick(Filter.EMPTY, null) })
+        items.filter { it.has("amount") }.mapNotNull { it.optString("memo").trim().takeIf { m -> m.isNotBlank() } }
+            .groupingBy { it }.eachCount().entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+            .forEach { (m, n) -> chips.addView(chip("$m $n", filter == Filter.MEMO && memoFilter == m) { pick(Filter.MEMO, m) }) }
 
         listBox.removeAllViews()
         if (items.isEmpty()) {
@@ -376,6 +386,7 @@ class MoneyActivity : Activity() {
                 Filter.IN -> e.has("amount") && e.optString("dir") == "in"
                 Filter.OUT -> e.has("amount") && e.optString("dir") != "in"
                 Filter.GROUP -> group(e) != null && (groupFilter == null || group(e) == groupFilter)
+                Filter.MEMO -> e.optString("memo").trim() == memoFilter
             }
         }.filter { e ->
             q.isEmpty() || (e.optString("memo") + e.optString("place") + e.optString("group") + e.optString("raw"))
@@ -386,15 +397,37 @@ class MoneyActivity : Activity() {
             return
         }
         var lastDay = ""
+        dayHeads.clear()
         for (e in shown) {
             val t = Date(e.optLong("time"))
             val day = dayFmt.format(t)
             if (day != lastDay) {
                 lastDay = day
-                listBox.addView(txt(day, 13f, C.dim, bold = true).apply { setPadding(dp(2), dp(16), 0, dp(6)) })
+                // 날짜 줄을 누르면 달력 → 고른 날짜로 목록을 내려감, '오늘'은 맨 위로 (T 2026-12-22)
+                val head = txt("$day  ▾", 13f, C.dim, bold = true).apply {
+                    setPadding(dp(2), dp(16), dp(24), dp(6))
+                    setOnClickListener { pickDay(e.optLong("time")) }
+                }
+                listBox.addView(head)
+                val c = java.util.Calendar.getInstance().apply { time = t; set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }
+                dayHeads.add(c.timeInMillis to head)
             }
             listBox.addView(row(e, timeFmt.format(t)), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         }
+    }
+
+    private fun pickDay(cur: Long) {
+        val c = java.util.Calendar.getInstance().apply { timeInMillis = cur }
+        val dlg = android.app.DatePickerDialog(this, android.R.style.Theme_DeviceDefault_Dialog_Alert, { _, y, m, d ->
+            val want = java.util.Calendar.getInstance().apply { set(y, m, d, 0, 0, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
+            val target = dayHeads.minByOrNull { kotlin.math.abs(it.first - want) }?.second ?: return@DatePickerDialog
+            // 그 날짜 줄이 화면 맨 위에 오게
+            var y0 = 0; var v: View? = target
+            while (v != null && v !== scroll) { y0 += v.top; v = v.parent as? View }
+            scroll.smoothScrollTo(0, maxOf(0, y0 - dp(4)))
+        }, c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH), c.get(java.util.Calendar.DAY_OF_MONTH))
+        dlg.setButton(android.content.DialogInterface.BUTTON_NEUTRAL, "오늘") { _, _ -> scroll.smoothScrollTo(0, 0) }
+        dlg.show()
     }
 
     private fun tag(text: String, color: Int): TextView = txt(text, 12f, color, bold = true).apply {
@@ -559,6 +592,32 @@ class MoneyActivity : Activity() {
     }
 
     // ------------------------------------------------------------------ 빠른 메모 · 고정 메모 관리
+    /** 카카오 알림엔 잔액이 없어서 — 앱에서 본 지금 잔액을 넣으면 그 뒤로 이어 계산 */
+    private fun fixBalanceDialog() {
+        val kakao = MoneyBills.accounts(this).filter { it.optString("bank", "kakao") == "kakao" }
+        val a = kakao.firstOrNull { it.optString("id") == acct } ?: kakao.firstOrNull()
+        if (a == null) { Toast.makeText(this, "카카오 통장이 없어요.", Toast.LENGTH_SHORT).show(); return }
+        val id = a.optString("id")
+        val last = allItems.filter { it.optString("acct", "kb") == id && it.has("amount") }.maxByOrNull { it.optLong("time") }
+        val et = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER; hint = "지금 카카오뱅크 앱에 보이는 잔액"
+            last?.takeIf { it.has("balance") }?.let { setText(it.optLong("balance").toString()) }
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0)
+            addView(txt("'${a.optString("name")}' 통장의 지금 잔액을 넣어 주세요. 마지막 내역(" +
+                (last?.let { SimpleDateFormat("M/d HH:mm", Locale.KOREAN).format(Date(it.optLong("time"))) + " " + it.optString("place") } ?: "없음") +
+                ") 뒤 잔액이에요. 이걸 기준으로 앞뒤 잔액을 계산해요.", 13f, C.dim))
+            addView(et)
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("잔액 맞추기").setView(wrap)
+            .setPositiveButton("맞추기") { _, _ ->
+                val b = et.text.toString().replace(",", "").toLongOrNull() ?: return@setPositiveButton
+                MoneyBills.setAnchor(this, id, last?.optLong("time") ?: System.currentTimeMillis(), b)
+                load(); SheetSync.pushQuietly(this, force = true)
+            }.setNegativeButton("닫기", null).show()
+    }
+
     /** 지부·캠퍼스(군디) 내역을 구글 시트 'DSM 통장장부'의 '돈메모' 탭으로 (T 2026-12-18) */
     private fun sheetDialog() {
         val et = EditText(this).apply {
@@ -567,7 +626,7 @@ class MoneyActivity : Activity() {
         }
         val wrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0)
-            addView(txt("지부·캠퍼스(군디) 통장 내역과 메모를 시트 '돈메모' 탭으로 바로 보내요. 개인 통장은 안 보내요. Claude가 알려 준 주소를 붙여 넣어 주세요.", 13f, C.dim))
+            addView(txt("지부·캠퍼스(군디)는 DSM 통장장부의 돈메모 탭으로, 개인 통장은 따로 가계부 시트로 바로 보내요. Claude가 알려 준 주소를 붙여 넣어 주세요.", 13f, C.dim))
             addView(et)
             SheetSync.lastResult(this@MoneyActivity).takeIf { it.isNotBlank() }?.let { addView(txt("마지막: $it", 12f, C.dim).apply { setPadding(0, dp(6), 0, 0) }) }
         }
@@ -721,7 +780,7 @@ class MoneyActivity : Activity() {
     // ------------------------------------------------------------------ 통장
     private fun switchAcct(id: String) {
         getSharedPreferences(PREF, MODE_PRIVATE).edit().putString("curAcct", id).apply()
-        filter = Filter.ALL; groupFilter = null
+        filter = Filter.ALL; groupFilter = null; memoFilter = null
         load()
     }
 

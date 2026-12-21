@@ -37,6 +37,30 @@ object MoneyBills {
 
     private fun sp(ctx: Context) = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
 
+    /**
+     * 잔액이 알림에 안 오는 통장(카카오 군디=캠퍼스)은 기준 잔액에서 이어 계산 (T 2026-12-18).
+     * 기준 = (그 시각, 그 시각 거래 뒤 잔액). 기본값: 12/18 13:39 이경민 −84,400 뒤 203,976원 (T 카카오뱅크 화면).
+     * 계산한 잔액엔 balCalc=true. 알림에 잔액이 있는 통장은 건드리지 않음.
+     */
+    fun anchor(ctx: Context, acct: String): Pair<Long, Long>? {
+        val v = sp(ctx).getString("anchor_$acct", null) ?: if (acct == "gundi") "1797568756542,203976" else return null
+        val p = v.split(","); return try { p[0].toLong() to p[1].toLong() } catch (_: Exception) { null }
+    }
+    fun setAnchor(ctx: Context, acct: String, time: Long, bal: Long) { sp(ctx).edit().putString("anchor_$acct", "$time,$bal").apply() }
+
+    fun fillBalance(ctx: Context, acct: String, list: List<org.json.JSONObject>) {
+        val (aT, aB) = anchor(ctx, acct) ?: return
+        val l = list.filter { it.optString("acct", "kb") == acct && it.has("amount") && (!it.has("balance") || it.optBoolean("balCalc")) }
+            .sortedBy { it.optLong("time") }
+        if (l.isEmpty()) return
+        fun signed(e: org.json.JSONObject) = if (e.optString("dir") == "in") e.optLong("amount") else -e.optLong("amount")
+        val before = l.filter { it.optLong("time") <= aT }; val after = l.filter { it.optLong("time") > aT }
+        var b = aB
+        for (e in before.reversed()) { e.put("balance", b); e.put("balCalc", true); b -= signed(e) }
+        b = aB
+        for (e in after) { b += signed(e); e.put("balance", b); e.put("balCalc", true) }
+    }
+
     private fun arr(ctx: Context, key: String): MutableList<JSONObject> {
         val a = try { JSONArray(sp(ctx).getString(key, "[]")) } catch (_: Exception) { JSONArray() }
         return MutableList(a.length()) { a.getJSONObject(it) }
