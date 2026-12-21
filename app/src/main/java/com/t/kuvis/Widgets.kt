@@ -376,26 +376,40 @@ class TodoWidget(home: HomeActivity) : Page(home) {
         val df = DateTimeFormatter.ofPattern("M/d(E)", Locale.KOREAN)
         for ((title, list) in sections) {
             if (list.isEmpty()) continue
-            todoBox.addView(home.txt(title, 12f, if (title == "지난 일") C.sun else C.dim).apply { setPadding(0, home.dp(10), 0, home.dp(2)) })
+            todoBox.addView(home.txt(title, 12f, if (title == "지난 일") C.sun else C.dim).apply { setPadding(0, home.dp(10), 0, home.dp(4)) })
+            // 할 일도 메모처럼 왼쪽·오른쪽 두 줄 — 새 칸은 더 짧은 쪽에 (T 2026-12-22)
+            val cols = LinearLayout(home).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false }
+            val colL = LinearLayout(home).apply { orientation = LinearLayout.VERTICAL }
+            val colR = LinearLayout(home).apply { orientation = LinearLayout.VERTICAL }
+            cols.addView(colL, LinearLayout.LayoutParams(0, WRAP, 1f).apply { rightMargin = home.dp(3) })
+            cols.addView(colR, LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = home.dp(3) })
+            todoBox.addView(cols)
+            var hL = 0; var hR = 0
             for (t in list) {
                 val row = LinearLayout(home).apply {
-                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                    setPadding(0, home.dp(4), 0, home.dp(4))
-                }
-                row.addView(home.txt(if (t.done) "●" else "○", 20f, if (t.done) C.green else C.text).apply {
-                    setPadding(0, 0, home.dp(10), 0)
-                    setOnClickListener { store.setDone(t.id, !t.done); refreshTodos() }
-                })
-                val label = home.txt(t.text, 16f, if (t.done) C.dim else C.text).apply {
-                    if (t.done) paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP
+                    setPadding(home.dp(8), home.dp(7), home.dp(10), home.dp(7))
+                    background = rounded(android.graphics.Color.argb(28, 255, 255, 255), home.dpf(12f))
                     setOnClickListener { editTodo(t) }
                 }
-                row.addView(label, LinearLayout.LayoutParams(0, WRAP, 1f))
+                row.addView(home.txt(if (t.done) "●" else "○", 17f, if (t.done) C.green else C.text).apply {
+                    setPadding(0, 0, home.dp(6), 0)
+                    setOnClickListener { store.setDone(t.id, !t.done); refreshTodos() }
+                })
+                val textCol = LinearLayout(home).apply { orientation = LinearLayout.VERTICAL }
+                textCol.addView(home.txt(t.text, 14f, if (t.done) C.dim else C.text).apply {
+                    if (t.done) paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
+                    maxLines = 4; ellipsize = android.text.TextUtils.TruncateAt.END
+                })
                 if (t.due != null && title != "오늘") {
                     val ds = try { LocalDate.parse(t.due).format(df) } catch (_: Exception) { t.due }
-                    row.addView(home.txt(ds, 12f, C.dim))
+                    textCol.addView(home.txt(ds, 11.5f, C.dim).apply { setPadding(0, home.dp(2), 0, 0) })
                 }
-                todoBox.addView(row)
+                row.addView(textCol, LinearLayout.LayoutParams(0, WRAP, 1f))
+                val est = 2 + t.text.length / 9 + if (t.due != null && title != "오늘") 1 else 0
+                val toLeft = hL <= hR
+                (if (toLeft) colL else colR).addView(row, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = home.dp(6) })
+                if (toLeft) hL += est else hR += est
             }
         }
     }

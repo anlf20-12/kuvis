@@ -48,6 +48,7 @@ object SheetSync {
     }
 
     private fun items(ctx: Context): List<JSONObject> {
+        MoneyBills.seedCampusOnce(ctx)
         val out = mutableListOf<JSONObject>()
         if (NotifyHelper.version(ctx) >= 1) try {
             val a = JSONArray(NotifyHelper.moneyList(ctx)); for (i in 0 until a.length()) out.add(a.getJSONObject(i))

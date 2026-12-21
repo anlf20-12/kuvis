@@ -48,6 +48,36 @@ object MoneyBills {
     }
     fun setAnchor(ctx: Context, acct: String, time: Long, bal: Long) { sp(ctx).edit().putString("anchor_$acct", "$time,$bal").apply() }
 
+    /**
+     * 한 번만: 돈 메모가 캠퍼스 알림을 받기 전(12/1~12/8) 빠진 10건을 직접 추가 내역으로 넣음 (T 2026-12-22 '다 넣고').
+     * 시트에 Claude가 먼저 넣은 줄과 같은 id라서 시트에 두 번 들어가지 않음. 카카오뱅크 화면 잔액 흐름 확인됨(12/8 끝 595,376).
+     */
+    fun seedCampusOnce(ctx: Context) {
+        if (sp(ctx).getBoolean("seedCamp1208", false)) return
+        val p = ctx.getSharedPreferences("money_manual", Context.MODE_PRIVATE)
+        val a = try { org.json.JSONArray(p.getString("list", "[]")) } catch (_: Exception) { org.json.JSONArray() }
+        val have = (0 until a.length()).map { a.getJSONObject(it).optString("id") }.toSet()
+        val z = java.util.TimeZone.getTimeZone("Asia/Seoul")
+        fun t(d: Int, h: Int, m: Int, s: Int = 0) = java.util.Calendar.getInstance(z).apply { set(2026, 11, d, h, m, s); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
+        val rows = listOf(
+            arrayOf("camp-20261201-1", t(1, 22, 23), "in", 100000L, "이하경", "송은우 목사님 후원"),
+            arrayOf("camp-20261202-2", t(2, 11, 40), "out", 100000L, "이하경", "차량"),
+            arrayOf("camp-20261207-3", t(7, 16, 31), "out", 100000L, "빚진자들선교회(D.S.M)", "본부 십일조"),
+            arrayOf("camp-20261208-4", t(8, 11, 54), "in", 30000L, "11/12 주정헌금", "주정헌금"),
+            arrayOf("camp-20261208-5", t(8, 11, 55), "in", 40000L, "11/21 주정헌금", "주정헌금"),
+            arrayOf("camp-20261208-6", t(8, 11, 56), "in", 50000L, "11/21 에켐플러스 기타헌금", "기타헌금"),
+            arrayOf("camp-20261208-7", t(8, 11, 56, 30), "in", 57500L, "11/26 주정헌금", "주정헌금"),
+            arrayOf("camp-20261208-8", t(8, 11, 57), "in", 45000L, "12/2 주정헌금", "주정헌금"),
+            arrayOf("camp-20261208-9", t(8, 11, 57, 20), "in", 70000L, "12/2 십일조", "십일조"),
+            arrayOf("camp-20261208-10", t(8, 11, 57, 40), "in", 100000L, "12/2 기타헌금", "기타헌금"))
+        for (r in rows) if (r[0] as String !in have) a.put(org.json.JSONObject()
+            .put("id", r[0]).put("time", r[1]).put("manual", true).put("bankSeed", true)
+            .put("dir", r[2]).put("amount", r[3]).put("place", r[4]).put("memo", r[5])
+            .put("raw", "카카오뱅크 캠퍼스통장 (나중에 넣음)").put("acct", "gundi"))
+        p.edit().putString("list", a.toString()).apply()
+        sp(ctx).edit().putBoolean("seedCamp1208", true).apply()
+    }
+
     fun fillBalance(ctx: Context, acct: String, list: List<org.json.JSONObject>) {
         val (aT, aB) = anchor(ctx, acct) ?: return
         val l = list.filter { it.optString("acct", "kb") == acct && it.has("amount") && (!it.has("balance") || it.optBoolean("balCalc")) }

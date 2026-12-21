@@ -139,6 +139,7 @@ class MoneyActivity : Activity() {
             fixKbAccounts(kb)
             fixHelperItems(kb)
         }
+        MoneyBills.seedCampusOnce(this)
         acct = getSharedPreferences(PREF, MODE_PRIVATE).getString("curAcct", "kb") ?: "kb"
         if (acct != "kb" && MoneyBills.accounts(this).none { it.optString("id") == acct }) acct = "kb"
         allItems = (kb.filter { !it.optBoolean("_gone") } + manual()).sortedByDescending { it.optLong("time") }
@@ -447,7 +448,7 @@ class MoneyActivity : Activity() {
         }
         // 1줄: [출금] [맡은 돈] 시간 ········ 금액
         val l1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val tagText = when { !parsed -> "확인 필요"; e.optBoolean("manual") -> if (inn) "현금 입금" else "현금"; inn -> "입금"; else -> "출금" }
+        val tagText = when { !parsed -> "확인 필요"; e.optBoolean("manual") && !e.optBoolean("bankSeed") -> if (inn) "현금 입금" else "현금"; inn -> "입금"; else -> "출금" }
         l1.addView(tag(tagText, when { !parsed -> dash; inn -> C.green; else -> red }))
         if (g != null) l1.addView(tag(g, violet), LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
         l1.addView(txt(time, 13f, C.dim).apply { setPadding(dp(8), 0, 0, 0); maxLines = 1 }, LinearLayout.LayoutParams(0, -2, 1f))
