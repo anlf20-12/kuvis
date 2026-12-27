@@ -120,7 +120,7 @@
         <activity
             android:name=".MoneyActivity"
             android:exported="true"
-            android:label="돈 메모"
+            android:label="가계부"
             android:icon="@mipmap/ic_money"
             android:taskAffinity="com.t.kuvis.money"
             android:launchMode="singleTask"

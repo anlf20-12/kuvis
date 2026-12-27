@@ -231,8 +231,8 @@ class PhoneTools(private val ctx: Context) {
         "memo_add", "memo_edit" -> "메모하는 중…"
         "get_weather" -> "날씨 보는 중…"
         "read_notifications" -> "알림 보는 중…"
-        "money_list", "money_bills" -> "돈 메모 보는 중…"
-        "money_memo" -> "돈 메모 남기는 중…"
+        "money_list", "money_bills" -> "가계부 보는 중…"
+        "money_memo" -> "가계부에 메모 남기는 중…"
         "reply_notification" -> "답장 보내는 중…"
         else -> "작업 중…"
     }

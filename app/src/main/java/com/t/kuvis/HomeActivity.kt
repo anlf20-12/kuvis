@@ -1172,7 +1172,7 @@ class HomeActivity : Activity() {
                     // '쿠비스 음성' 아이콘 (누르면 대화 창) — 고정줄·홈에도 놓을 수 있게 따로 넣음
                     val voiceIcon = try { getDrawable(R.mipmap.ic_voice) } catch (_: Exception) { null }
                     val moneyIcon = try { getDrawable(R.mipmap.ic_money) } catch (_: Exception) { null }
-                    (l.filter { it.pkg != VOICE_KEY && it.pkg != MONEY_KEY } + AppEntry("쿠비스 음성", VOICE_KEY, voiceIcon) + AppEntry("돈 메모", MONEY_KEY, moneyIcon))
+                    (l.filter { it.pkg != VOICE_KEY && it.pkg != MONEY_KEY } + AppEntry("쿠비스 음성", VOICE_KEY, voiceIcon) + AppEntry("가계부", MONEY_KEY, moneyIcon))
                         .sortedWith { a, b -> col.compare(a.label, b.label) }
                 }
             runOnUiThread {

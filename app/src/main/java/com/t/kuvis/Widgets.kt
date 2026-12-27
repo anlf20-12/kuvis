@@ -421,18 +421,43 @@ class TodoWidget(home: HomeActivity) : Page(home) {
         }
         val et = EditText(home).apply { setText(t?.text ?: ""); hint = "할 일" }
         box.addView(et)
-        var due: String? = t?.due
-        val dueBtn = Button(home).apply { isAllCaps = false }
-        fun showDue() { dueBtn.text = due?.let { "기한: $it  (누르면 바꾸기)" } ?: "기한 정하기" }
-        showDue()
-        dueBtn.setOnClickListener {
-            val d = due?.let { try { LocalDate.parse(it) } catch (_: Exception) { null } } ?: LocalDate.now()
-            DatePickerDialog(home, { _, y, m, day -> due = LocalDate.of(y, m + 1, day).toString(); showDue() },
-                d.year, d.monthValue - 1, d.dayOfMonth).apply {
-                setButton(DatePickerDialog.BUTTON_NEUTRAL, "기한 없음") { _, _ -> due = null; showDue() }
-            }.show()
+        // 새 할 일은 아무것도 안 고르면 내일까지 — 오늘·다른 날짜·기한 없음은 버튼으로 (T 2026-12-27)
+        var due: String? = if (t == null) LocalDate.now().plusDays(1).toString() else t.due
+        val dueLabel = home.txt("", 14f, C.text).apply { setPadding(0, home.dp(10), 0, home.dp(4)) }
+        val df = DateTimeFormatter.ofPattern("M월 d일 (E)", Locale.KOREAN)
+        val btns = LinearLayout(home).apply { orientation = LinearLayout.HORIZONTAL }
+        val opts = listOf("오늘", "내일", "다른 날짜", "기한 없음")
+        val views = mutableListOf<android.widget.TextView>()
+        fun showDue() {
+            val today = LocalDate.now()
+            dueLabel.text = "기한: " + (due?.let { try { val d = LocalDate.parse(it); d.format(df) + when (d) { today -> " · 오늘"; today.plusDays(1) -> " · 내일"; else -> "" } } catch (_: Exception) { it } } ?: "없음")
+            val sel = when (due) { null -> 3; today.toString() -> 0; today.plusDays(1).toString() -> 1; else -> 2 }
+            views.forEachIndexed { i, v ->
+                v.background = rounded(if (i == sel) C.chip else C.line, home.dpf(10f))
+                v.setTextColor(if (i == sel) Color.WHITE else C.text)
+            }
         }
-        box.addView(dueBtn)
+        opts.forEachIndexed { i, o ->
+            val v = home.txt(o, 13f, C.text, gravity = Gravity.CENTER).apply {
+                setPadding(home.dp(4), home.dp(8), home.dp(4), home.dp(8))
+                setOnClickListener {
+                    when (i) {
+                        0 -> { due = LocalDate.now().toString(); showDue() }
+                        1 -> { due = LocalDate.now().plusDays(1).toString(); showDue() }
+                        2 -> {
+                            val d = due?.let { try { LocalDate.parse(it) } catch (_: Exception) { null } } ?: LocalDate.now()
+                            DatePickerDialog(home, { _, y, m, day -> due = LocalDate.of(y, m + 1, day).toString(); showDue() },
+                                d.year, d.monthValue - 1, d.dayOfMonth).show()
+                        }
+                        else -> { due = null; showDue() }
+                    }
+                }
+            }
+            views.add(v)
+            btns.addView(v, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { if (i > 0) leftMargin = home.dp(5) })
+        }
+        box.addView(dueLabel); box.addView(btns)
+        showDue()
         val b = AlertDialog.Builder(home, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(if (t == null) "할 일 추가" else "할 일 고치기")
             .setView(box)

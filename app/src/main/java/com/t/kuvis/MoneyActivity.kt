@@ -222,7 +222,7 @@ class MoneyActivity : Activity() {
         top.addView(txt("₩", 20f, C.bg, bold = true, gravity = Gravity.CENTER).apply {
             background = rounded(dash, dpf(12f))
         }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(10) })
-        top.addView(txt("돈 메모", 26f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
+        top.addView(txt("가계부", 26f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
         top.addView(txt("⚙", 20f, C.dim, gravity = Gravity.CENTER).apply {
             setOnClickListener {
                 val sheet = if (SheetSync.url(this@MoneyActivity).isBlank()) "구글 시트 연결 (DSM 통장장부)" else "구글 시트 연결 — 지금 보내기·주소 바꾸기"
@@ -357,6 +357,9 @@ class MoneyActivity : Activity() {
         listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(listBox)
         drawList()
+        // 맨 아래 '한눈에 보기' — 그래프·달력·내려받기, 지금 고른 통장 기준 (T 2026-12-27)
+        val acctName = if (acct == "kb") MoneyBills.kbName(this) else MoneyBills.accounts(this).firstOrNull { it.optString("id") == acct }?.optString("name") ?: "통장"
+        box.addView(MoneyReport.build(this, items, acctName) { t -> filter = Filter.ALL; groupFilter = null; memoFilter = null; drawList(); scroll.post { scrollToDay(t) } })
     }
 
     private fun drawList() {
@@ -417,15 +420,18 @@ class MoneyActivity : Activity() {
         }
     }
 
+    /** 그 날짜 줄(없으면 가장 가까운 날짜)이 화면 맨 위에 오게 */
+    private fun scrollToDay(want: Long) {
+        val target = dayHeads.minByOrNull { kotlin.math.abs(it.first - want) }?.second ?: return
+        var y0 = 0; var v: View? = target
+        while (v != null && v !== scroll) { y0 += v.top; v = v.parent as? View }
+        scroll.smoothScrollTo(0, maxOf(0, y0 - dp(4)))
+    }
+
     private fun pickDay(cur: Long) {
         val c = java.util.Calendar.getInstance().apply { timeInMillis = cur }
         val dlg = android.app.DatePickerDialog(this, android.R.style.Theme_DeviceDefault_Dialog_Alert, { _, y, m, d ->
-            val want = java.util.Calendar.getInstance().apply { set(y, m, d, 0, 0, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
-            val target = dayHeads.minByOrNull { kotlin.math.abs(it.first - want) }?.second ?: return@DatePickerDialog
-            // 그 날짜 줄이 화면 맨 위에 오게
-            var y0 = 0; var v: View? = target
-            while (v != null && v !== scroll) { y0 += v.top; v = v.parent as? View }
-            scroll.smoothScrollTo(0, maxOf(0, y0 - dp(4)))
+            scrollToDay(java.util.Calendar.getInstance().apply { set(y, m, d, 0, 0, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis)
         }, c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH), c.get(java.util.Calendar.DAY_OF_MONTH))
         dlg.setButton(android.content.DialogInterface.BUTTON_NEUTRAL, "오늘") { _, _ -> scroll.smoothScrollTo(0, 0) }
         dlg.show()
