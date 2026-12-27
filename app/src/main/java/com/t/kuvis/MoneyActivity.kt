@@ -363,7 +363,7 @@ class MoneyActivity : Activity() {
     }
 
     private fun drawList() {
-        val empty = items.count { it.has("amount") && it.optString("memo").isBlank() }
+        val empty = items.count { it.has("amount") && it.optString("memo").isBlank() && group(it) == null }
         chips.removeAllViews()
         // 칩: '메모 없음' + T가 쓴 메모들(많이 쓴 순, 개수). 누르면 그것만, 다시 누르면 전체 (T 2026-12-22)
         fun pick(f: Filter, m: String?) {
@@ -386,7 +386,7 @@ class MoneyActivity : Activity() {
         val shown = items.filter { e ->
             when (filter) {
                 Filter.ALL -> true
-                Filter.EMPTY -> e.has("amount") && e.optString("memo").isBlank()
+                Filter.EMPTY -> e.has("amount") && e.optString("memo").isBlank() && group(e) == null
                 Filter.IN -> e.has("amount") && e.optString("dir") == "in"
                 Filter.OUT -> e.has("amount") && e.optString("dir") != "in"
                 Filter.GROUP -> group(e) != null && (groupFilter == null || group(e) == groupFilter)
@@ -472,7 +472,7 @@ class MoneyActivity : Activity() {
         if (!parsed) {
             card.addView(txt(e.optString("raw"), 13f, C.dim).apply { setPadding(0, dp(8), 0, 0) })
             card.addView(txt("길게 눌러 원본을 복사해 Claude에게 보여 주세요", 12f, dash).apply { setPadding(0, dp(6), 0, 0) })
-        } else if (memo.isBlank()) {
+        } else if (memo.isBlank() && g == null) {  // 맡은 돈은 그 표시가 곧 메모라 메모 칸 없음 (T 2026-12-27)
             card.addView(txt("+ 메모 남기기", 15f, dash, bold = true, gravity = Gravity.CENTER).apply {
                 background = GradientDrawable().apply {
                     setColor(Color.argb(18, 251, 191, 36)); cornerRadius = dpf(14f)
