@@ -235,6 +235,7 @@ class HomeActivity : Activity() {
         onTop = true
         if (goHomeOnResume) { goHomeOnResume = false; pager.postDelayed({ slideHome() }, 120) }
         refreshAll()
+        if (::scenePage.isInitialized) scenePage.ensureClock()
         Updater.checkQuietly(this)
         SheetSync.pushQuietly(this)
         Hotword.sync(this)
@@ -1150,7 +1151,41 @@ class HomeActivity : Activity() {
 
     // =====================================================================
     // 앱 목록 · 고정줄
+    /**
+     * 앱 목록 저장본: 쿠비스가 다시 켜질 때(휴대폰이 꺼 둔 뒤) 앱 서랍 폴더가 빈 칸으로 보이지 않게,
+     * 저장해 둔 이름·작은 아이콘으로 바로 그리고 진짜 목록은 뒤에서 새로 읽음 (T 2026-12-28)
+     */
+    private fun appCacheDir() = java.io.File(cacheDir, "apps").apply { mkdirs() }
+    private fun loadAppCache(): List<AppEntry> = try {
+        val a = org.json.JSONArray(java.io.File(appCacheDir(), "list.json").readText())
+        (0 until a.length()).map { i ->
+            val o = a.getJSONObject(i); val pkg = o.getString("p")
+            val f = java.io.File(appCacheDir(), pkg.replace(Regex("[^A-Za-z0-9._-]"), "_") + ".png")
+            val ic = if (f.exists()) android.graphics.BitmapFactory.decodeFile(f.path)?.let { android.graphics.drawable.BitmapDrawable(resources, it) } else null
+            AppEntry(o.getString("l"), pkg, ic, o.optInt("c", -1))
+        }
+    } catch (_: Exception) { emptyList() }
+    private fun saveAppCache(list: List<AppEntry>) {
+        try {
+            val dir = appCacheDir(); val px = dp(48)
+            val a = org.json.JSONArray()
+            for (e in list) {
+                a.put(org.json.JSONObject().put("l", e.label).put("p", e.pkg).put("c", e.category))
+                val f = java.io.File(dir, e.pkg.replace(Regex("[^A-Za-z0-9._-]"), "_") + ".png")
+                val d = e.icon?.constantState?.newDrawable(resources)?.mutate() ?: continue
+                val bmp = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888)
+                val c = android.graphics.Canvas(bmp); d.setBounds(0, 0, px, px); d.draw(c)
+                f.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            }
+            java.io.File(dir, "list.json").writeText(a.toString())
+        } catch (_: Exception) {}
+    }
+
     private fun loadApps() {
+        if (apps.isEmpty()) {
+            val cached = loadAppCache()
+            if (cached.isNotEmpty()) { apps = cached; refreshAll() }
+        }
         Thread {
             val pm = packageManager
             val col = Collator.getInstance(Locale.KOREAN)
@@ -1180,6 +1215,7 @@ class HomeActivity : Activity() {
                 HomeGrid.prune(this, list.map { it.pkg }.toSet())
                 refreshAll()
             }
+            saveAppCache(list)
         }.start()
     }
 

@@ -45,8 +45,8 @@ object MoneyReport {
 
     private var calYm = -1   // 달력에서 보는 달 (년*12+월)
 
-    fun build(a: Activity, items: List<JSONObject>, acctName: String, onDay: (Long) -> Unit): View {
-        val box = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(0, a.dp(20), 0, 0) }
+    fun build(a: Activity, items: List<JSONObject>, acctName: String): View {
+        val box = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(0, a.dp(8), 0, 0) }
         box.addView(a.txt("한눈에 보기 · $acctName", 18f, bold = true).apply { setPadding(a.dp(2), 0, 0, a.dp(8)) })
         val now = Calendar.getInstance(); val thisYm = now.get(Calendar.YEAR) * 12 + now.get(Calendar.MONTH)
         val c = items.filter { counted(it) }
@@ -101,7 +101,15 @@ object MoneyReport {
             }
         }, gap(a))
 
-        // ④ 달력
+        return box
+    }
+
+    /** 달력 화면 — 날마다 나간 돈·들어온 돈, 쓴 날을 누르면 내역의 그날로 */
+    fun buildCalendar(a: Activity, items: List<JSONObject>, acctName: String, onDay: (Long) -> Unit): View {
+        val box = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(0, a.dp(8), 0, 0) }
+        box.addView(a.txt("달력 · $acctName", 18f, bold = true).apply { setPadding(a.dp(2), 0, 0, a.dp(8)) })
+        val now = Calendar.getInstance(); val thisYm = now.get(Calendar.YEAR) * 12 + now.get(Calendar.MONTH)
+        val c = items.filter { counted(it) }
         if (calYm < 0) calYm = thisYm
         val calBox = panel(a)
         fun drawCal() {
@@ -144,21 +152,15 @@ object MoneyReport {
                 grid.addView(cellV, cell(a))
             }
             calBox.addView(grid, LinearLayout.LayoutParams(-1, -2).apply { topMargin = a.dp(6) })
-            calBox.addView(a.txt("쓴 날을 누르면 위 목록의 그날로 가요", 11.5f, C.dim, gravity = Gravity.CENTER).apply { setPadding(0, a.dp(6), 0, 0) },
+            calBox.addView(a.txt("쓴 날을 누르면 내역의 그날로 가요", 11.5f, C.dim, gravity = Gravity.CENTER).apply { setPadding(0, a.dp(6), 0, 0) },
                 LinearLayout.LayoutParams(-1, -2))
         }
         drawCal()
         box.addView(calBox, gap(a))
-
-        // 내려받기
-        box.addView(a.txt("⬇  $acctName 내역 내려받기 (엑셀)", 15f, C.text, bold = true, gravity = Gravity.CENTER).apply {
-            background = rounded(C.line, a.dpf(14f)); setPadding(0, a.dp(14), 0, a.dp(14))
-            setOnClickListener { exportDialog(a, items, acctName) }
-        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = a.dp(4) })
         return box
     }
 
-    private fun exportDialog(a: Activity, items: List<JSONObject>, acctName: String) {
+    fun exportDialog(a: Activity, items: List<JSONObject>, acctName: String) {
         val now = Calendar.getInstance(); val thisYm = now.get(Calendar.YEAR) * 12 + now.get(Calendar.MONTH)
         val y = now.get(Calendar.YEAR)
         val opts = arrayOf("이번 달", "지난달", "${y}년 전체", "모든 내역")

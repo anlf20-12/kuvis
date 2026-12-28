@@ -295,6 +295,16 @@ class ScenePage(private val home: HomeActivity, private val bg: SceneBackground)
         })
         clipChildren = false
         SceneSounds.prepare(home)
+        // 배경 그림 크기가 정해지거나 바뀔 때 시계·날씨 자리를 다시 잡음 — 처음에 크기 0이라 시계가 안 보이던 것 (T 2026-12-28)
+        bg.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or_, ob ->
+            if (r - l != or_ - ol || b - t != ob - ot) post { placeClock(); requestLayout() }
+        }
+    }
+
+    /** 홈으로 돌아올 때 등: 시계 칸 크기가 0이면 다시 잡기 */
+    fun ensureClock() {
+        post { placeClock(); requestLayout() }
+        postDelayed({ if (clockBox.width == 0 || clockBox.height == 0) { placeClock(); requestLayout() } }, 600)
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {

@@ -421,8 +421,8 @@ class TodoWidget(home: HomeActivity) : Page(home) {
         }
         val et = EditText(home).apply { setText(t?.text ?: ""); hint = "할 일" }
         box.addView(et)
-        // 새 할 일은 아무것도 안 고르면 내일까지 — 오늘·다른 날짜·기한 없음은 버튼으로 (T 2026-12-27)
-        var due: String? = if (t == null) LocalDate.now().plusDays(1).toString() else t.due
+        // 새 할 일은 아무것도 안 고르면 오늘 (T 2026-12-28, 처음엔 내일이었음) — 오늘·다른 날짜·기한 없음은 버튼으로 (T 2026-12-27)
+        var due: String? = if (t == null) LocalDate.now().toString() else t.due
         val dueLabel = home.txt("", 14f, C.text).apply { setPadding(0, home.dp(10), 0, home.dp(4)) }
         val df = DateTimeFormatter.ofPattern("M월 d일 (E)", Locale.KOREAN)
         val btns = LinearLayout(home).apply { orientation = LinearLayout.HORIZONTAL }

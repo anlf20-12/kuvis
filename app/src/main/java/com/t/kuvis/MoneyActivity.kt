@@ -54,6 +54,8 @@ class MoneyActivity : Activity() {
 
     private lateinit var box: LinearLayout
     private lateinit var chips: LinearLayout
+    private lateinit var tabBar: LinearLayout
+    private var tab = 0   // 0 내역, 1 한눈에, 2 달력
     private lateinit var subChips: LinearLayout
     private lateinit var subWrap: View
     private var subFilter: String? = null   // 분류 안의 '세부' (T 2026-12-28)
@@ -87,10 +89,19 @@ class MoneyActivity : Activity() {
         scroll = ScrollView(this).apply { setBackgroundColor(C.bg); fitsSystemWindows = true }
         box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(16), dp(18), dp(32))
+            setPadding(dp(18), dp(16), dp(18), dp(44 + 24))   // 아래 버튼 줄에 가려지지 않게
         }
         scroll.addView(box)
-        setContentView(scroll)
+        // 아래 버튼 줄 [내역] [한눈에] [달력] — 얇게, 늘 떠 있음 (T 2026-12-28)
+        tabBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; setBackgroundColor(C.panel)
+            setPadding(dp(8), dp(2), dp(8), dp(2))
+        }
+        val root = android.widget.FrameLayout(this).apply { setBackgroundColor(C.bg); fitsSystemWindows = true }
+        scroll.fitsSystemWindows = false
+        root.addView(scroll, android.widget.FrameLayout.LayoutParams(-1, -1))
+        root.addView(tabBar, android.widget.FrameLayout.LayoutParams(-1, dp(44), Gravity.BOTTOM))
+        setContentView(root)
     }
 
     override fun onResume() {
@@ -230,8 +241,14 @@ class MoneyActivity : Activity() {
             setOnClickListener {
                 val sheet = if (SheetSync.url(this@MoneyActivity).isBlank()) "구글 시트 연결 (DSM 통장장부)" else "구글 시트 연결 — 지금 보내기·주소 바꾸기"
                 AlertDialog.Builder(this@MoneyActivity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setItems(arrayOf("빠른 메모·자동 메모", sheet, "카카오 통장 잔액 맞추기")) { _, w ->
-                        when (w) { 0 -> manageMemos(); 1 -> sheetDialog(); else -> fixBalanceDialog() }
+                    .setItems(arrayOf("빠른 메모·자동 메모", sheet, "카카오 통장 잔액 맞추기", "지금 통장 내역 내려받기 (엑셀)")) { _, w ->
+                        when (w) {
+                            0 -> manageMemos(); 1 -> sheetDialog(); 2 -> fixBalanceDialog()
+                            else -> {
+                                val an = if (acct == "kb") MoneyBills.kbName(this@MoneyActivity) else MoneyBills.accounts(this@MoneyActivity).firstOrNull { it.optString("id") == acct }?.optString("name") ?: "통장"
+                                MoneyReport.exportDialog(this@MoneyActivity, items, an)
+                            }
+                        }
                     }.show()
             }
         }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(6) })
@@ -337,6 +354,16 @@ class MoneyActivity : Activity() {
             }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
         }
 
+        paintTabs()
+        val acctName = if (acct == "kb") MoneyBills.kbName(this) else MoneyBills.accounts(this).firstOrNull { it.optString("id") == acct }?.optString("name") ?: "통장"
+        if (tab == 1) { box.addView(MoneyReport.build(this, items, acctName)); return }
+        if (tab == 2) {
+            box.addView(MoneyReport.buildCalendar(this, items, acctName) { t ->
+                tab = 0; filter = Filter.ALL; groupFilter = null; memoFilter = null; subFilter = null
+                redrawAll(); scroll.post { scrollToDay(t) }
+            }); return
+        }
+
         // 검색
         val search = EditText(this).apply {
             setText(query); setSelection(query.length)
@@ -363,9 +390,16 @@ class MoneyActivity : Activity() {
         listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(listBox)
         drawList()
-        // 맨 아래 '한눈에 보기' — 그래프·달력·내려받기, 지금 고른 통장 기준 (T 2026-12-27)
-        val acctName = if (acct == "kb") MoneyBills.kbName(this) else MoneyBills.accounts(this).firstOrNull { it.optString("id") == acct }?.optString("name") ?: "통장"
-        box.addView(MoneyReport.build(this, items, acctName) { t -> filter = Filter.ALL; groupFilter = null; memoFilter = null; subFilter = null; drawList(); scroll.post { scrollToDay(t) } })
+    }
+
+    private fun paintTabs() {
+        tabBar.removeAllViews()
+        listOf("내역", "한눈에", "달력").forEachIndexed { i, n ->
+            tabBar.addView(txt(n, 14.5f, if (tab == i) C.text else C.dim, bold = tab == i, gravity = Gravity.CENTER).apply {
+                if (tab == i) background = rounded(C.line, dpf(10f))
+                setOnClickListener { if (tab != i) { tab = i; redrawAll(); scroll.scrollTo(0, 0) } }
+            }, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
+        }
     }
 
     private fun drawList() {
