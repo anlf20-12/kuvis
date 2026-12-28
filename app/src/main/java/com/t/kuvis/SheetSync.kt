@@ -77,6 +77,7 @@ object SheetSync {
                 .put("amount", e.optLong("amount"))
                 .put("place", e.optString("place"))
                 .put("memo", e.optString("memo"))
+                .put("sub", e.optString("sub"))
                 .put("balance", if (e.has("balance")) e.optLong("balance").toString() else "")
             val mark = row.toString().hashCode().toString()
             if (sent.optString(row.getString("id")) == mark) continue

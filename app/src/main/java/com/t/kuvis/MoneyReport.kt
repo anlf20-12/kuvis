@@ -178,11 +178,11 @@ object MoneyReport {
 
     private fun save(a: Activity, list: List<JSONObject>, name: String) {
         val df = SimpleDateFormat("yyyy-MM-dd", Locale.KOREAN); val tf = SimpleDateFormat("HH:mm", Locale.KOREAN)
-        val sb = StringBuilder("\uFEFF날짜,시간,구분,금액,사용처,메모,맡은 돈,잔액\r\n")
+        val sb = StringBuilder("\uFEFF날짜,시간,구분,금액,사용처,분류,세부,맡은 돈,잔액\r\n")
         for (e in list) {
             val t = Date(e.optLong("time"))
             sb.append(listOf(df.format(t), tf.format(t), if (e.optString("dir") == "in") "입금" else "출금",
-                e.optLong("amount").toString(), csv(e.optString("place")), csv(e.optString("memo")), csv(e.optString("group")),
+                e.optLong("amount").toString(), csv(e.optString("place")), csv(e.optString("memo")), csv(e.optString("sub")), csv(e.optString("group")),
                 if (e.has("balance")) e.optLong("balance").toString() else "").joinToString(",")).append("\r\n")
         }
         val stamp = SimpleDateFormat("MMdd_HHmm", Locale.KOREAN).format(Date())

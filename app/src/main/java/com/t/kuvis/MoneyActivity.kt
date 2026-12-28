@@ -54,6 +54,9 @@ class MoneyActivity : Activity() {
 
     private lateinit var box: LinearLayout
     private lateinit var chips: LinearLayout
+    private lateinit var subChips: LinearLayout
+    private lateinit var subWrap: View
+    private var subFilter: String? = null   // 분류 안의 '세부' (T 2026-12-28)
     private lateinit var listBox: LinearLayout
     private var filter = Filter.ALL
     private var groupFilter: String? = null
@@ -314,7 +317,7 @@ class MoneyActivity : Activity() {
                     setPadding(0, dp(6), 0, dp(6))
                     if (filter == Filter.GROUP && groupFilter == g) background = rounded(C.bg, dpf(10f), dp(2), violet)
                     setOnClickListener {
-                        if (filter == Filter.GROUP && groupFilter == g) { filter = Filter.ALL; groupFilter = null; memoFilter = null } else { filter = Filter.GROUP; groupFilter = g; memoFilter = null }
+                        if (filter == Filter.GROUP && groupFilter == g) { filter = Filter.ALL; groupFilter = null; memoFilter = null; subFilter = null } else { filter = Filter.GROUP; groupFilter = g; memoFilter = null }
                         redrawAll()
                     }
                 }
@@ -353,13 +356,16 @@ class MoneyActivity : Activity() {
         chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         box.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) },
             LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+        subChips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        subWrap = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(subChips) }
+        box.addView(subWrap, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
 
         listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(listBox)
         drawList()
         // 맨 아래 '한눈에 보기' — 그래프·달력·내려받기, 지금 고른 통장 기준 (T 2026-12-27)
         val acctName = if (acct == "kb") MoneyBills.kbName(this) else MoneyBills.accounts(this).firstOrNull { it.optString("id") == acct }?.optString("name") ?: "통장"
-        box.addView(MoneyReport.build(this, items, acctName) { t -> filter = Filter.ALL; groupFilter = null; memoFilter = null; drawList(); scroll.post { scrollToDay(t) } })
+        box.addView(MoneyReport.build(this, items, acctName) { t -> filter = Filter.ALL; groupFilter = null; memoFilter = null; subFilter = null; drawList(); scroll.post { scrollToDay(t) } })
     }
 
     private fun drawList() {
@@ -369,6 +375,7 @@ class MoneyActivity : Activity() {
         fun pick(f: Filter, m: String?) {
             val wasOther = filter == Filter.IN || filter == Filter.OUT || filter == Filter.GROUP
             if (filter == f && memoFilter == m) { filter = Filter.ALL; memoFilter = null } else { filter = f; memoFilter = m }
+            subFilter = null
             groupFilter = null
             if (wasOther) redrawAll() else drawList()
         }
@@ -376,6 +383,14 @@ class MoneyActivity : Activity() {
         items.filter { it.has("amount") }.mapNotNull { it.optString("memo").trim().takeIf { m -> m.isNotBlank() } }
             .groupingBy { it }.eachCount().entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
             .forEach { (m, n) -> chips.addView(chip("$m $n", filter == Filter.MEMO && memoFilter == m) { pick(Filter.MEMO, m) }) }
+        // 분류 칩을 고르면 그 안의 '세부' 칩이 한 줄 더
+        subChips.removeAllViews()
+        val subs = if (filter == Filter.MEMO) items.filter { it.has("amount") && it.optString("memo").trim() == memoFilter }
+            .mapNotNull { it.optString("sub").trim().takeIf { x -> x.isNotBlank() } }.groupingBy { it }.eachCount().entries
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }) else emptyList()
+        if (subFilter != null && subs.none { it.key == subFilter }) subFilter = null
+        subs.forEach { (x, n) -> subChips.addView(chip("└ $x $n", subFilter == x) { subFilter = if (subFilter == x) null else x; drawList() }) }
+        subWrap.visibility = if (subs.isEmpty()) View.GONE else View.VISIBLE
 
         listBox.removeAllViews()
         if (items.isEmpty()) {
@@ -390,7 +405,7 @@ class MoneyActivity : Activity() {
                 Filter.IN -> e.has("amount") && e.optString("dir") == "in"
                 Filter.OUT -> e.has("amount") && e.optString("dir") != "in"
                 Filter.GROUP -> group(e) != null && (groupFilter == null || group(e) == groupFilter)
-                Filter.MEMO -> e.optString("memo").trim() == memoFilter
+                Filter.MEMO -> e.optString("memo").trim() == memoFilter && (subFilter == null || e.optString("sub").trim() == subFilter)
             }
         }.filter { e ->
             q.isEmpty() || (e.optString("memo") + e.optString("place") + e.optString("group") + e.optString("raw"))
@@ -486,7 +501,8 @@ class MoneyActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 background = rounded(C.bg, dpf(12f)); setPadding(dp(12), dp(10), dp(12), dp(10))
             }
-            m.addView(txt("✎ $memo", 15f, C.text), LinearLayout.LayoutParams(0, -2, 1f))
+            val sub = e.optString("sub").trim()
+            m.addView(txt("✎ $memo" + (if (sub.isNotBlank()) " · $sub" else ""), 15f, C.text), LinearLayout.LayoutParams(0, -2, 1f))
             if (e.optBoolean("auto")) m.addView(txt("자동", 11f, C.dim))
             card.addView(m, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         }
@@ -531,7 +547,26 @@ class MoneyActivity : Activity() {
         val place = e.optString("place")
         val ruleKey = "$place|${if (inn) "in" else "out"}"
         val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
-        val et = memoField(if (inn) "무슨 돈이에요?" else "어디에 썼어요?", e.optString("memo"), wrap, if (inn) "in" else "out")
+        wrap.addView(txt("분류", 12.5f, C.dim, bold = true))
+        val et = memoField(if (inn) "무슨 돈이에요? (예: 후원금)" else "어디에 썼어요? (예: 사역비)", e.optString("memo"), wrap, if (inn) "in" else "out")
+        // 세부 (안 써도 됨) — 같은 분류에서 썼던 세부를 칩으로
+        wrap.addView(txt("세부 (안 써도 돼요)", 12.5f, C.dim, bold = true).apply { setPadding(0, dp(12), 0, 0) })
+        val subEt = EditText(this).apply { setText(e.optString("sub")); hint = "예: 간식, 교통"; inputType = InputType.TYPE_CLASS_TEXT }
+        wrap.addView(subEt)
+        val subRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        wrap.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(subRow) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        fun paintSubs() {
+            subRow.removeAllViews()
+            val cat = et.text.toString().trim()
+            items.filter { it.optString("memo").trim() == cat }.mapNotNull { it.optString("sub").trim().takeIf { x -> x.isNotBlank() } }
+                .distinct().take(10).forEach { x -> subRow.addView(chip(x, false) { subEt.setText(x); subEt.setSelection(x.length) }) }
+        }
+        paintSubs()
+        et.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+            override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+            override fun afterTextChanged(x: android.text.Editable?) { paintSubs() }
+        })
 
         // 고정 메모
         val fixed = if (place.isNotBlank() && helperOk && !e.optBoolean("manual")) CheckBox(this).apply {
@@ -565,7 +600,8 @@ class MoneyActivity : Activity() {
             .setView(ScrollView(this).apply { addView(wrap) })
             .setPositiveButton("저장") { _, _ ->
                 val memo = et.text.toString().trim()
-                val p = JSONObject().put("memo", memo).put("auto", JSONObject.NULL)
+                val subV = subEt.text.toString().trim()
+                val p = JSONObject().put("memo", memo).put("auto", JSONObject.NULL).put("sub", if (subV.isNotBlank()) subV else JSONObject.NULL)
                 p.put("group", if (groupCb.isChecked && groupName != null) groupName else JSONObject.NULL)
                 if (!patch(e, p)) Toast.makeText(this, "저장하지 못했어요.", Toast.LENGTH_SHORT).show()
                 if (fixed != null) {
@@ -787,7 +823,7 @@ class MoneyActivity : Activity() {
     // ------------------------------------------------------------------ 통장
     private fun switchAcct(id: String) {
         getSharedPreferences(PREF, MODE_PRIVATE).edit().putString("curAcct", id).apply()
-        filter = Filter.ALL; groupFilter = null; memoFilter = null
+        filter = Filter.ALL; groupFilter = null; memoFilter = null; subFilter = null
         load()
     }
 
