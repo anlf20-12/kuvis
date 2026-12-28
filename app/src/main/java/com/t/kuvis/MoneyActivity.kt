@@ -356,13 +356,24 @@ class MoneyActivity : Activity() {
 
         paintTabs()
         val acctName = if (acct == "kb") MoneyBills.kbName(this) else MoneyBills.accounts(this).firstOrNull { it.optString("id") == acct }?.optString("name") ?: "통장"
-        if (tab == 1) { box.addView(MoneyReport.build(this, items, acctName)); return }
+        if (tab == 1) {
+            box.addView(MoneyReport.build(this, items, acctName) { dir, cat ->
+                val ym = Calendar.getInstance().let { it.get(Calendar.YEAR) * 12 + it.get(Calendar.MONTH) }
+                showPopup("${Calendar.getInstance().get(Calendar.MONTH) + 1}월 · $cat (${if (dir == "in") "수입" else "지출"})") { e ->
+                    val c = Calendar.getInstance().apply { timeInMillis = e.optLong("time") }
+                    e.has("amount") && group(e) == null && (e.optString("dir") == "in") == (dir == "in") &&
+                        c.get(Calendar.YEAR) * 12 + c.get(Calendar.MONTH) == ym && e.optString("memo").trim().ifBlank { "메모 없음" } == cat
+                }
+            }); refreshPopup(); return
+        }
         if (tab == 2) {
             box.addView(MoneyReport.buildCalendar(this, items, acctName) { t ->
-                tab = 0; filter = Filter.ALL; groupFilter = null; memoFilter = null; subFilter = null
-                redrawAll(); scroll.post { scrollToDay(t) }
-            }); return
+                showPopup(SimpleDateFormat("M월 d일 (E)", Locale.KOREAN).format(Date(t)) + " 내역") { e ->
+                    val tt = e.optLong("time"); tt >= t && tt < t + 86_400_000L
+                }
+            }); refreshPopup(); return
         }
+        refreshPopup()
 
         // 검색
         val search = EditText(this).apply {
@@ -390,6 +401,57 @@ class MoneyActivity : Activity() {
         listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(listBox)
         drawList()
+    }
+
+    // ---- 작은 창: 달력 날짜·한눈에 분류를 누르면 그 내역만. 뒤로가기면 창만 닫힘 (T 2026-12-28)
+    private var popup: android.app.Dialog? = null
+    private var popupTitle = ""
+    private var popupPick: ((JSONObject) -> Boolean)? = null
+    private var popupList: LinearLayout? = null
+
+    private fun showPopup(title: String, pick: (JSONObject) -> Boolean) {
+        popupTitle = title; popupPick = pick
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(4), dp(14), dp(14)) }
+        popupList = list
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = rounded(C.bg, dpf(20f))
+            addView(txt(title, 17f, bold = true).apply { setPadding(dp(18), dp(16), dp(18), dp(8)) })
+            addView(ScrollView(this@MoneyActivity).apply { addView(list) }, LinearLayout.LayoutParams(-1, -2))
+        }
+        popup?.dismiss()
+        popup = android.app.Dialog(this).apply {
+            requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            setContentView(wrap)
+            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            window?.setLayout((resources.displayMetrics.widthPixels * 0.92).toInt(), (resources.displayMetrics.heightPixels * 0.72).toInt())
+            setOnDismissListener { if (popup === this) { popup = null; popupPick = null; popupList = null } }
+            show()
+        }
+        fillPopup()
+    }
+
+    private fun fillPopup() {
+        val list = popupList ?: return; val pick = popupPick ?: return
+        list.removeAllViews()
+        val shown = items.filter(pick)
+        val sumIn = shown.filter { it.optString("dir") == "in" }.sumOf { it.optLong("amount") }
+        val sumOut = shown.filter { it.optString("dir") != "in" }.sumOf { it.optLong("amount") }
+        list.addView(txt("${shown.size}건 · " + listOfNotNull(if (sumIn > 0) "+" + won(sumIn) else null, if (sumOut > 0) "−" + won(sumOut) else null).joinToString(" · "), 13f, C.dim).apply { setPadding(dp(4), 0, 0, dp(8)) })
+        if (shown.isEmpty()) list.addView(txt("내역이 없어요.", 14f, C.dim))
+        val f = SimpleDateFormat("M/d HH:mm", Locale.KOREAN)
+        for (e in shown) list.addView(row(e, f.format(Date(e.optLong("time")))), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+    }
+
+    /** 메모를 고쳐 화면을 다시 그린 뒤에도 떠 있던 작은 창 내용은 새로 */
+    private fun refreshPopup() { if (popup?.isShowing == true) fillPopup() }
+
+    /** 뒤로가기: 바로 닫지 않고 물어봄 (작은 창은 창이 알아서 닫힘) (T 2026-12-28) */
+    @Deprecated("Activity 뒤로가기")
+    override fun onBackPressed() {
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setMessage("가계부를 닫을까요?")
+            .setPositiveButton("닫기") { _, _ -> finish() }
+            .setNegativeButton("취소", null).show()
     }
 
     private fun paintTabs() {

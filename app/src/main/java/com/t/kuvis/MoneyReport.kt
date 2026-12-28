@@ -45,7 +45,7 @@ object MoneyReport {
 
     private var calYm = -1   // 달력에서 보는 달 (년*12+월)
 
-    fun build(a: Activity, items: List<JSONObject>, acctName: String): View {
+    fun build(a: Activity, items: List<JSONObject>, acctName: String, onCat: (String, String) -> Unit): View {
         val box = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(0, a.dp(8), 0, 0) }
         box.addView(a.txt("한눈에 보기 · $acctName", 18f, bold = true).apply { setPadding(a.dp(2), 0, 0, a.dp(8)) })
         val now = Calendar.getInstance(); val thisYm = now.get(Calendar.YEAR) * 12 + now.get(Calendar.MONTH)
@@ -75,31 +75,35 @@ object MoneyReport {
             })
         }, gap(a))
 
-        // ③ 이번 달 메모별 지출
-        val byMemo = c.filter { ym(it.optLong("time")) == thisYm && it.optString("dir") != "in" }
-            .groupBy { it.optString("memo").trim().ifBlank { "메모 없음" } }
-            .mapValues { (_, l) -> l.sumOf { it.optLong("amount") } }
-            .entries.sortedByDescending { it.value }
-        box.addView(panel(a).apply {
-            addView(a.txt("${now.get(Calendar.MONTH) + 1}월 어디에 썼나 (메모별)", 13f, C.dim, bold = true).apply { setPadding(0, 0, 0, a.dp(6)) })
-            if (byMemo.isEmpty()) addView(a.txt("이번 달 나간 돈이 없어요.", 13f, C.dim))
-            val top = byMemo.take(6).map { it.key to it.value }.toMutableList()
-            if (byMemo.size > 6) top.add("그 밖" to byMemo.drop(6).sumOf { it.value })
-            val total = byMemo.sumOf { it.value }.coerceAtLeast(1)
-            val colors = intArrayOf(Color.parseColor("#F87171"), Color.parseColor("#FBBF24"), Color.parseColor("#60A5FA"),
-                Color.parseColor("#A78BFA"), Color.parseColor("#34D399"), Color.parseColor("#F472B6"), Color.parseColor("#94A3B8"))
-            top.forEachIndexed { i, (m, v) ->
-                val pct = (v * 100.0 / total)
-                addView(LinearLayout(a).apply {
-                    orientation = LinearLayout.VERTICAL; setPadding(0, a.dp(4), 0, a.dp(4))
+        // ③ 이번 달 분류별 지출·수입 — 줄을 누르면 그 분류 내역이 작은 창으로 (T 2026-12-28)
+        val colorsOut = intArrayOf(Color.parseColor("#F87171"), Color.parseColor("#FBBF24"), Color.parseColor("#60A5FA"),
+            Color.parseColor("#A78BFA"), Color.parseColor("#34D399"), Color.parseColor("#F472B6"), Color.parseColor("#94A3B8"))
+        val colorsIn = intArrayOf(Color.parseColor("#22C55E"), Color.parseColor("#2DD4BF"), Color.parseColor("#38BDF8"),
+            Color.parseColor("#A3E635"), Color.parseColor("#FACC15"), Color.parseColor("#818CF8"), Color.parseColor("#94A3B8"))
+        for (inn in listOf(false, true)) {
+            val byMemo = c.filter { ym(it.optLong("time")) == thisYm && (it.optString("dir") == "in") == inn }
+                .groupBy { it.optString("memo").trim().ifBlank { "메모 없음" } }
+                .mapValues { (_, l) -> l.sumOf { it.optLong("amount") } }
+                .entries.sortedByDescending { it.value }
+            box.addView(panel(a).apply {
+                addView(a.txt("${now.get(Calendar.MONTH) + 1}월 " + (if (inn) "어디서 들어왔나 (분류별 수입)" else "어디에 썼나 (분류별 지출)"), 13f, C.dim, bold = true).apply { setPadding(0, 0, 0, a.dp(6)) })
+                if (byMemo.isEmpty()) addView(a.txt(if (inn) "이번 달 들어온 돈이 없어요." else "이번 달 나간 돈이 없어요.", 13f, C.dim))
+                val total = byMemo.sumOf { it.value }.coerceAtLeast(1)
+                val colors = if (inn) colorsIn else colorsOut
+                byMemo.forEachIndexed { i, (m, v) ->
+                    val pct = (v * 100.0 / total)
                     addView(LinearLayout(a).apply {
-                        addView(a.txt(m, 14f).apply { maxLines = 1 }, LinearLayout.LayoutParams(0, -2, 1f))
-                        addView(a.txt("${won(v)} · ${String.format(Locale.KOREAN, "%.0f", pct)}%", 13f, C.dim))
+                        orientation = LinearLayout.VERTICAL; setPadding(0, a.dp(6), 0, a.dp(6))
+                        addView(LinearLayout(a).apply {
+                            addView(a.txt(m, 14f).apply { maxLines = 1 }, LinearLayout.LayoutParams(0, -2, 1f))
+                            addView(a.txt("${won(v)} · ${String.format(Locale.KOREAN, "%.0f", pct)}%  ›", 13f, C.dim))
+                        })
+                        addView(ShareBar(a, (pct / 100).toFloat(), colors[minOf(i, colors.size - 1)]), LinearLayout.LayoutParams(-1, a.dp(8)).apply { topMargin = a.dp(3) })
+                        setOnClickListener { onCat(if (inn) "in" else "out", m) }
                     })
-                    addView(ShareBar(a, (pct / 100).toFloat(), colors[i % colors.size]), LinearLayout.LayoutParams(-1, a.dp(8)).apply { topMargin = a.dp(3) })
-                })
-            }
-        }, gap(a))
+                }
+            }, gap(a))
+        }
 
         return box
     }
@@ -152,7 +156,7 @@ object MoneyReport {
                 grid.addView(cellV, cell(a))
             }
             calBox.addView(grid, LinearLayout.LayoutParams(-1, -2).apply { topMargin = a.dp(6) })
-            calBox.addView(a.txt("쓴 날을 누르면 내역의 그날로 가요", 11.5f, C.dim, gravity = Gravity.CENTER).apply { setPadding(0, a.dp(6), 0, 0) },
+            calBox.addView(a.txt("쓴 날을 누르면 그날 내역이 떠요", 11.5f, C.dim, gravity = Gravity.CENTER).apply { setPadding(0, a.dp(6), 0, 0) },
                 LinearLayout.LayoutParams(-1, -2))
         }
         drawCal()
