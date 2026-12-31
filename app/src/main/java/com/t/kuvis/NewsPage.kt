@@ -54,7 +54,7 @@ class NewsPage(home: HomeActivity) : Page(home) {
     override fun refresh() {
         body.removeAllViews()
         val head = LinearLayout(home).apply { gravity = Gravity.BOTTOM; setPadding(home.dp(10), home.dp(8), home.dp(10), home.dp(10)) }
-        head.addView(home.txt("오늘의 이슈", 21f, Color.WHITE, bold = true), LinearLayout.LayoutParams(0, WRAP, 1f))
+        head.addView(home.txt("오늘의 이슈", 21f, Color.WHITE, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
         head.addView(home.txt(when {
             loading -> "받는 중…"
             fetchedAt > 0 -> "⟳ " + SimpleDateFormat("H:mm", Locale.KOREAN).format(fetchedAt) + " 새로 받음"
@@ -70,11 +70,11 @@ class NewsPage(home: HomeActivity) : Page(home) {
         if (news.size > 1) {
             val row = LinearLayout(home).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false }
             for ((i, n) in news.drop(1).take(2).withIndex())
-                row.addView(half(n, (w * 0.24f).toInt()), LinearLayout.LayoutParams(0, WRAP, 1f).apply { if (i == 0) rightMargin = home.dp(5) else leftMargin = home.dp(5) })
+                row.addView(half(n, (w * 0.24f).toInt()), LinearLayout.LayoutParams(0, -2, 1f).apply { if (i == 0) rightMargin = home.dp(5) else leftMargin = home.dp(5) })
             body.addView(row, lp(10))
         }
         for (n in news.drop(3)) body.addView(line(n), lp(10))
-        body.addView(View(home), LinearLayout.LayoutParams(MATCH, home.dp(24)))
+        body.addView(View(home), LinearLayout.LayoutParams(-1, home.dp(24)))
     }
 
     private fun cardBox() = LinearLayout(home).apply {
@@ -92,11 +92,11 @@ class NewsPage(home: HomeActivity) : Page(home) {
 
     private fun photo(n: News, h: Int, radiusTopOnly: Boolean = true): View {
         val f = FrameLayout(home).apply { setBackgroundColor(Color.rgb(52, 58, 72)) }
-        f.addView(home.txt(n.source, 12f, C.dim, gravity = Gravity.CENTER), FrameLayout.LayoutParams(MATCH, MATCH))
+        f.addView(home.txt(n.source, 12f, C.dim, gravity = Gravity.CENTER), FrameLayout.LayoutParams(-1, -1))
         val iv = ImageView(home).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-        f.addView(iv, FrameLayout.LayoutParams(MATCH, MATCH))
+        f.addView(iv, FrameLayout.LayoutParams(-1, -1))
         imageFile(n)?.takeIf { it.exists() }?.let { file -> BitmapFactory.decodeFile(file.path)?.let { iv.setImageBitmap(it) } }
-        f.layoutParams = LinearLayout.LayoutParams(MATCH, h)
+        f.layoutParams = LinearLayout.LayoutParams(-1, h)
         return f
     }
 
@@ -130,7 +130,7 @@ class NewsPage(home: HomeActivity) : Page(home) {
             orientation = LinearLayout.VERTICAL; setPadding(home.dp(10), 0, 0, 0)
             addView(home.txt(n.title, 13.5f, Color.WHITE, bold = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
             addView(home.txt(meta(n), 11f, C.dim).apply { setPadding(0, home.dp(3), 0, 0) })
-        }, LinearLayout.LayoutParams(0, WRAP, 1f))
+        }, LinearLayout.LayoutParams(0, -2, 1f))
         setOnClickListener { open(n) }
     }
 
