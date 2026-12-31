@@ -72,10 +72,14 @@ class HomeActivity : Activity() {
     private lateinit var sceneBg: SceneBackground
     private lateinit var scenePage: ScenePage
     /** 넘기는 장: 0 달력(바둑판 0번), 1 다누 그림, 2 할 일·메모·시간표 */
-    private val SCENE = 1
+    // 장 순서: 0 뉴스, 1 달력, 2 다누 그림, 3 할 일·메모 (T 2026-12-31 뉴스 장 추가)
+    private val NEWS = 0
+    private val CAL = 1
+    private val SCENE = 2
+    private lateinit var newsPage: NewsPage
     private lateinit var page3: LinearLayout
     private lateinit var timetableW: TimetableCard
-    private fun gridIdx() = if (pager.currentItem == 0) 0 else -1
+    private fun gridIdx() = if (pager.currentItem == CAL) 0 else -1
     private var lastWeather: WInfo? = null
     private lateinit var wxHolder: FrameLayout
     private lateinit var overlay: FrameLayout
@@ -121,7 +125,7 @@ class HomeActivity : Activity() {
     private val onChanged: () -> Unit = { refreshAll() }
     private val onPage: (String) -> Unit = { p ->
         closeDrawer()
-        pager.setCurrentItem(when (p) { "calendar" -> 0; "memo" -> 2; else -> SCENE }, true)
+        pager.setCurrentItem(when (p) { "news" -> NEWS; "calendar" -> CAL; "memo" -> 3; else -> SCENE }, true)
     }
     private val pkgReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) { loadApps() }
@@ -156,15 +160,16 @@ class HomeActivity : Activity() {
         mainContent = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         grids = (0 until HomeGrid.PAGES).map { GridPageView(this, it).apply { setPadding(dp(6), dp(4), dp(6), dp(4)) } }
         pager = ViewPager2(this).apply {
-            adapter = PagesAdapter(listOf<View>(grids[0], scenePage, buildPage3()))
-            offscreenPageLimit = 2
+            newsPage = NewsPage(this@HomeActivity)
+            adapter = PagesAdapter(listOf<View>(newsPage, grids[0], scenePage, buildPage3()))
+            offscreenPageLimit = 3
         }
         mainContent.addView(pager, LinearLayout.LayoutParams(MATCH, 0, 1f))
 
         dots = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         mainContent.addView(dots, LinearLayout.LayoutParams(MATCH, dp(18)))
         pager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
-            override fun onPageSelected(position: Int) { drawDots(position) }
+            override fun onPageSelected(position: Int) { drawDots(position); if (position == NEWS) newsPage.onShown() }
             override fun onPageScrolled(position: Int, offset: Float, px: Int) {
                 // 다누 그림 장에서는 고정줄 대신 그림 속 대상, 다른 장에서는 그림을 살짝 어둡게
                 val sceneFrac = (1f - abs(position + offset - SCENE)).coerceIn(0f, 1f)
@@ -978,7 +983,7 @@ class HomeActivity : Activity() {
 
     private fun beginResize(page: Int, item: GridItem) {
         endResize()
-        if (pager.currentItem != 0) pager.setCurrentItem(0, false)
+        if (pager.currentItem != CAL) pager.setCurrentItem(CAL, false)
         val hs = (0..1).map {
             View(this).apply { background = rounded(Color.WHITE, dpf(14f), dp(3), C.accent); elevation = dpf(10f) }
                 .also { v -> overlay.addView(v, FrameLayout.LayoutParams(dp(28), dp(28))) }
@@ -1090,7 +1095,7 @@ class HomeActivity : Activity() {
                         decided = true
                         grids.forEach { it.cancelLongPress2() }
                         if (drawer.visibility != View.VISIBLE) {
-                            val g: View = when (pager.currentItem) { 0 -> grids[0]; SCENE -> scenePage; else -> page3 }
+                            val g: View = when (pager.currentItem) { NEWS -> newsPage; CAL -> grids[0]; SCENE -> scenePage; else -> page3 }
                             if (dy < 0 && (startInDock || !canScrollAt(g, downX, downY, 1))) {
                                 dragMode = 1
                                 prepareDrawer()

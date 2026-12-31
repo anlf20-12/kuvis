@@ -338,7 +338,13 @@ class MoneyActivity : Activity() {
                         redrawAll()
                     }
                 }
-                r.addView(txt(g, 16f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
+                r.setOnLongClickListener { groupMenu(g); true }
+                val desc = groupDesc(g)
+                r.addView(LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(txt(g, 16f, bold = true))
+                    if (desc.isNotBlank()) addView(txt(desc, 12.5f, C.dim).apply { maxLines = 2 })
+                }, LinearLayout.LayoutParams(0, -2, 1f))
                 r.addView(txt(if (net < 0) "받을 돈 " + won(-net) else "남은 돈 " + won(net), 16f,
                     if (net < 0) dash else violet, bold = true))
                 gb.addView(r)
@@ -711,6 +717,48 @@ class MoneyActivity : Activity() {
         et.requestFocus()
     }
 
+    // ---- 맡은 돈 묶음: 설명 메모·이름 바꾸기·지우기 (T 2026-12-30)
+    private fun groupDesc(g: String) = getSharedPreferences(PREF, MODE_PRIVATE).getString("groupDesc_$g", "") ?: ""
+    private fun setGroupDesc(g: String, d: String) { getSharedPreferences(PREF, MODE_PRIVATE).edit().apply { if (d.isBlank()) remove("groupDesc_$g") else putString("groupDesc_$g", d) }.apply() }
+
+    private fun groupMenu(g: String) {
+        val n = allItems.count { group(it) == g }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(g)
+            .setItems(arrayOf("설명 쓰기", "이름 바꾸기", "묶음 지우기")) { _, w ->
+                when (w) {
+                    0 -> {
+                        val et = EditText(this).apply { setText(groupDesc(g)); hint = "무엇 때문인지 (예: 겨울수련회 간식비 먼저 냄)"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE }
+                        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("$g 설명")
+                            .setView(LinearLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(et, LinearLayout.LayoutParams(-1, -2)) })
+                            .setPositiveButton("저장") { _, _ -> setGroupDesc(g, et.text.toString().trim()); redrawAll() }
+                            .setNegativeButton("취소", null).show()
+                    }
+                    1 -> {
+                        val et = EditText(this).apply { setText(g); inputType = InputType.TYPE_CLASS_TEXT }
+                        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("새 이름")
+                            .setView(LinearLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(et, LinearLayout.LayoutParams(-1, -2)) })
+                            .setPositiveButton("바꾸기") { _, _ ->
+                                val nn = et.text.toString().trim()
+                                if (nn.isBlank() || nn == g) return@setPositiveButton
+                                allItems.filter { group(it) == g }.forEach { patch(it, JSONObject().put("group", nn)) }
+                                setGroupDesc(nn, groupDesc(g)); setGroupDesc(g, "")
+                                if (groupFilter == g) groupFilter = nn
+                                load()
+                            }.setNegativeButton("취소", null).show()
+                    }
+                    else -> AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                        .setTitle("'$g' 묶음을 지울까요?")
+                        .setMessage("이 묶음에 든 내역 ${n}건은 가계부에 그대로 남고, 묶음 표시만 빠져요.")
+                        .setPositiveButton("지우기") { _, _ ->
+                            allItems.filter { group(it) == g }.forEach { patch(it, JSONObject().put("group", JSONObject.NULL)) }
+                            setGroupDesc(g, "")
+                            if (groupFilter == g) { filter = Filter.ALL; groupFilter = null }
+                            load()
+                        }.setNegativeButton("취소", null).show()
+                }
+            }.show()
+    }
+
     /** 맡은 돈 묶음 고르기 (있는 것 + 새로 만들기) */
     private fun pickGroup(current: String?, done: (String) -> Unit) {
         val names = (items.mapNotNull { group(it) } + listOfNotNull(current)).distinct()
@@ -720,11 +768,12 @@ class MoneyActivity : Activity() {
             .setItems(opts.toTypedArray()) { _, w ->
                 if (w < names.size) done(names[w])
                 else {
-                    val et = EditText(this).apply { hint = "예: 청소년부"; inputType = InputType.TYPE_CLASS_TEXT }
+                    val et = EditText(this).apply { hint = "누구·어떤 단체 (예: 청소년부)"; inputType = InputType.TYPE_CLASS_TEXT }
+                    val de = EditText(this).apply { hint = "설명 — 무엇 때문인지 (안 써도 돼요)"; inputType = InputType.TYPE_CLASS_TEXT }
                     AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                        .setTitle("새 묶음 이름")
-                        .setView(LinearLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(et, LinearLayout.LayoutParams(-1, -2)) })
-                        .setPositiveButton("만들기") { _, _ -> et.text.toString().trim().takeIf { it.isNotBlank() }?.let(done) }
+                        .setTitle("새 묶음")
+                        .setView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0); addView(et, LinearLayout.LayoutParams(-1, -2)); addView(de, LinearLayout.LayoutParams(-1, -2)) })
+                        .setPositiveButton("만들기") { _, _ -> et.text.toString().trim().takeIf { it.isNotBlank() }?.let { nm -> setGroupDesc(nm, de.text.toString().trim()); done(nm) } }
                         .setNegativeButton("취소", null).show()
                 }
             }.show()

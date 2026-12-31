@@ -123,6 +123,18 @@ class PhoneTools(private val ctx: Context) {
                 JSONObject().put("section", JSONObject().put("type", "string")
                     .put("enum", JSONArray().put("top").put("voice").put("claude").put("memory").put("abilities").put("update"))
                     .put("description", "보여 줄 부분"))))
+            .put(tool("safe_driving", "'안전운행' — 네이버 지도를 안전 운행 모드(목적지 없는 내비게이션 화면)로 연다. '안전운행 켜 줘' 같은 말에 쓴다.",
+                JSONObject(), listOf()))
+            .put(tool("contacts_list", "연락처 정리용 전체 목록(id, 이름, 번호). 이름 바꾸기·지우기 전에 먼저 부른다. 많으면 offset으로 이어 받는다.",
+                JSONObject().put("offset", p("integer", "건너뛸 개수(처음엔 0)")), listOf()))
+            .put(tool("contacts_backup", "지금 연락처 전체를 파일(.vcf)로 내 파일 > 다운로드 > 쿠비스 폴더에 저장한다. 연락처를 지우기 전에 꼭 먼저 한 번 부른다.",
+                JSONObject(), listOf()))
+            .put(tool("contact_rename", "연락처 이름을 바꾼다. T의 틀: 이름이 맨 앞, 그다음 교회·소속 등, 이름에 붙은 숫자는 뺀다. 바꿀 목록을 먼저 읽어 주고 T가 '응'한 뒤에만 부른다.",
+                JSONObject().put("id", p("integer", "contacts_list의 id")).put("name", p("string", "새 이름")), listOf("id", "name")))
+            .put(tool("contact_delete", "연락처를 지운다(되살리기 어려움). 앞에 ㄱ 같은 특별한 기호가 붙은 임시 연락처를 지울 때 쓴다. 지울 목록과 개수를 먼저 읽어 주고 T가 '응'한 뒤에만, contacts_backup을 먼저 한 뒤에만 부른다.",
+                JSONObject().put("id", p("integer", "contacts_list의 id")), listOf("id")))
+            .put(tool("contact_add", "새 연락처를 저장한다(이름·번호). 이름은 T의 틀대로.",
+                JSONObject().put("name", p("string", "이름")).put("number", p("string", "전화번호")), listOf("name", "number")))
             .put(tool("open_map", "지도에서 장소를 찾거나 길찾기를 연다.",
                 JSONObject().put("query", p("string", "장소 이름이나 주소")), listOf("query")))
             .put(tool("open_url", "웹 주소를 브라우저로 연다.",
@@ -226,6 +238,8 @@ class PhoneTools(private val ctx: Context) {
         "set_timer" -> "타이머 맞추는 중…"
         "list_apps" -> "앱 살펴보는 중…"
         "find_contacts" -> "연락처 찾는 중…"
+        "contacts_list", "contacts_backup", "contact_rename", "contact_delete", "contact_add" -> "연락처 정리 중…"
+        "safe_driving" -> "안전운행 켜는 중…"
         "send_sms" -> "문자 보내는 중…"
         "todo_add", "todo_done", "todo_edit" -> "할 일 정리 중…"
         "memo_add", "memo_edit" -> "메모하는 중…"
@@ -249,6 +263,12 @@ class PhoneTools(private val ctx: Context) {
         "uninstall_app" -> uninstall(a.getString("app"))
         "open_app_settings" -> appSettings(a.getString("app"))
         "find_contacts" -> findContacts(a.getString("name"))
+        "safe_driving" -> launch(Intent(Intent.ACTION_VIEW, Uri.parse("nmap://navigation?&appname=com.t.kuvis")).setPackage("com.nhn.android.nmap"), "네이버 지도 안전운행을 켤게요")
+        "contacts_list" -> contactsList(a.optInt("offset", 0))
+        "contacts_backup" -> contactsBackup()
+        "contact_rename" -> contactRename(a.getLong("id"), a.getString("name"))
+        "contact_delete" -> contactDelete(a.getLong("id"))
+        "contact_add" -> contactAdd(a.getString("name"), a.getString("number"))
         "call_phone" -> call(a.getString("number"))
         "send_sms" -> sms(a.getString("number"), a.getString("message"))
         "flashlight" -> torch(a.getBoolean("on"))
@@ -626,6 +646,115 @@ class PhoneTools(private val ctx: Context) {
             while (c.moveToNext() && out.size < 15) out.add("${c.getString(0)}: ${c.getString(1)}")
         }
         return if (out.isEmpty()) "'$name' 연락처 없음" else out.joinToString("\n")
+    }
+
+    // ---------- 연락처 정리 (T 2026-12-31) ----------
+    private var backedUp = false
+
+    private fun contactsList(offset: Int): String {
+        need(Manifest.permission.READ_CONTACTS)
+        val rows = ArrayList<String>()
+        var total = 0
+        cr.query(ContactsContract.Contacts.CONTENT_URI, arrayOf(ContactsContract.Contacts._ID, ContactsContract.Contacts.DISPLAY_NAME_PRIMARY),
+            null, null, ContactsContract.Contacts.DISPLAY_NAME_PRIMARY + " ASC")?.use { c ->
+            while (c.moveToNext()) {
+                total++
+                if (total <= offset || rows.size >= 150) continue
+                val id = c.getLong(0); val nm = c.getString(1) ?: ""
+                var num = ""
+                cr.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER),
+                    "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID}=?", arrayOf(id.toString()), null)?.use { p -> if (p.moveToFirst()) num = p.getString(0) ?: "" }
+                rows.add("$id\t$nm\t$num")
+            }
+        }
+        val more = total > offset + rows.size
+        return "전체 ${total}개 중 ${offset + 1}~${offset + rows.size} (id\t이름\t번호)\n" + rows.joinToString("\n") + if (more) "\n…더 있음: offset=${offset + rows.size}로 이어 받기" else ""
+    }
+
+    private fun contactsBackup(): String {
+        need(Manifest.permission.READ_CONTACTS)
+        val keys = ArrayList<String>()
+        cr.query(ContactsContract.Contacts.CONTENT_URI, arrayOf(ContactsContract.Contacts.LOOKUP_KEY), null, null, null)?.use { c ->
+            while (c.moveToNext()) c.getString(0)?.let { keys.add(it) }
+        }
+        if (keys.isEmpty()) return "연락처가 없음"
+        val out = StringBuilder()
+        for (k in keys) try {
+            cr.openAssetFileDescriptor(Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_VCARD_URI, k), "r")?.use { fd ->
+                fd.createInputStream().use { out.append(it.readBytes().toString(Charsets.UTF_8)) }
+            }
+        } catch (_: Exception) {}
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.KOREAN).format(java.util.Date())
+        val file = "연락처백업_$stamp.vcf"
+        if (Build.VERSION.SDK_INT < 29) return "이 휴대폰에선 백업 파일을 저장할 수 없음"
+        val cv = ContentValues().apply {
+            put(android.provider.MediaStore.Downloads.DISPLAY_NAME, file); put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/x-vcard")
+            put(android.provider.MediaStore.Downloads.RELATIVE_PATH, "Download/쿠비스")
+        }
+        val uri = cr.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv) ?: return "백업 파일을 만들지 못함"
+        cr.openOutputStream(uri)?.use { it.write(out.toString().toByteArray(Charsets.UTF_8)) }
+        backedUp = true
+        return "연락처 ${keys.size}개를 '내 파일 > 다운로드 > 쿠비스 > $file'에 저장함. 이 파일을 열면 되살릴 수 있음"
+    }
+
+    private fun rawIds(contactId: Long): List<Long> {
+        val ids = ArrayList<Long>()
+        cr.query(ContactsContract.RawContacts.CONTENT_URI, arrayOf(ContactsContract.RawContacts._ID),
+            "${ContactsContract.RawContacts.CONTACT_ID}=? AND ${ContactsContract.RawContacts.DELETED}=0", arrayOf(contactId.toString()), null)?.use { c ->
+            while (c.moveToNext()) ids.add(c.getLong(0))
+        }
+        return ids
+    }
+
+    private fun contactRename(id: Long, name: String): String {
+        need(Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS)
+        val nm = name.trim(); if (nm.isEmpty()) return "새 이름이 비었음"
+        var n = 0
+        for (raw in rawIds(id)) {
+            val cv = ContentValues().apply {
+                put(ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME, nm)
+                putNull(ContactsContract.CommonDataKinds.StructuredName.GIVEN_NAME)
+                putNull(ContactsContract.CommonDataKinds.StructuredName.FAMILY_NAME)
+                putNull(ContactsContract.CommonDataKinds.StructuredName.MIDDLE_NAME)
+                putNull(ContactsContract.CommonDataKinds.StructuredName.PREFIX)
+                putNull(ContactsContract.CommonDataKinds.StructuredName.SUFFIX)
+            }
+            val sel = "${ContactsContract.Data.RAW_CONTACT_ID}=? AND ${ContactsContract.Data.MIMETYPE}=?"
+            val args = arrayOf(raw.toString(), ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE)
+            val u = cr.update(ContactsContract.Data.CONTENT_URI, cv, sel, args)
+            if (u == 0) {
+                cv.put(ContactsContract.Data.RAW_CONTACT_ID, raw)
+                cv.put(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE)
+                cr.insert(ContactsContract.Data.CONTENT_URI, cv)
+            }
+            n++
+        }
+        return if (n == 0) "그 id 연락처 없음" else "'$nm'(으)로 바꿈"
+    }
+
+    private fun contactDelete(id: Long): String {
+        need(Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS)
+        if (!backedUp) return "아직 백업 안 함 — 먼저 contacts_backup을 불러 백업한 뒤 지워"
+        val c = cr.delete(ContentUris.withAppendedId(ContactsContract.Contacts.CONTENT_URI, id), null, null)
+        return if (c > 0) "지움" else "그 id 연락처 없음"
+    }
+
+    private fun contactAdd(name: String, number: String): String {
+        need(Manifest.permission.WRITE_CONTACTS)
+        val ops = arrayListOf(
+            android.content.ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
+                .withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, null).withValue(ContactsContract.RawContacts.ACCOUNT_NAME, null).build(),
+            android.content.ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
+                .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE)
+                .withValue(ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME, name.trim()).build(),
+            android.content.ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
+                .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE)
+                .withValue(ContactsContract.CommonDataKinds.Phone.NUMBER, number.trim())
+                .withValue(ContactsContract.CommonDataKinds.Phone.TYPE, ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE).build())
+        cr.applyBatch(ContactsContract.AUTHORITY, ops)
+        return "'${name.trim()}' 저장함"
     }
 
     private fun call(number: String): String {

@@ -259,6 +259,17 @@ class KuvisPanel(ctx: Context) : LinearLayout(ctx) {
         }
     }
 
+    /** 마이크가 진짜 들을 준비가 됐는지: 준비 전엔 글씨·버튼이 흐리고, 준비되면 Kuvis 글씨가 한 번 반짝 (T 2026-12-31 첫머리 잘림) */
+    fun setReady(ready: Boolean) {
+        if (!ready) { spark.glow = 0.05f; micBtn.alpha = 0.45f; return }
+        micBtn.alpha = 1f
+        ValueAnimator.ofFloat(1f, 0.3f).apply {
+            duration = 450L
+            addUpdateListener { a -> if (state == "listening") spark.glow = a.animatedValue as Float }
+            start()
+        }
+    }
+
     /** 듣는 중 목소리 크기에 따라 듣기 버튼이 살짝 커짐 */
     fun setLevel(rms: Float) {
         val v = (rms.coerceIn(0f, 10f) / 10f)

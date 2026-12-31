@@ -282,7 +282,7 @@ class KuvisCore(private val act: Activity, private val panel: KuvisPanel, privat
         }
         recognizer = r
         r.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) { listenRetries = 0 }
+            override fun onReadyForSpeech(params: Bundle?) { listenRetries = 0; if (!bargeMode) panel.setReady(true) }
             override fun onBeginningOfSpeech() { heardSpeech = true }
             override fun onRmsChanged(rmsdB: Float) { if (state == "listening" && !bargeMode) panel.setLevel(rmsdB) }
             override fun onBufferReceived(buffer: ByteArray?) {}
@@ -352,7 +352,7 @@ class KuvisCore(private val act: Activity, private val panel: KuvisPanel, privat
         }
         heardSpeech = false
         lastListenStart = System.currentTimeMillis()
-        if (!barge) setState("listening")
+        if (!barge) { setState("listening"); panel.setReady(false) }
         r.startListening(intent)
     }
 
