@@ -527,21 +527,36 @@ class WeekWeatherView(private val home: HomeActivity) : View(home) {
         requestLayout(); invalidate()
     }
 
-    private fun tempX0() = home.dpf(48f)
+    // 줄 앞에 요일(월·화…), 뒤에 살짝 어두운 바탕, 오늘 요일은 금빛 (T 2027-01-03)
+    private val dayW get() = home.dpf(22f)
+    private val pad get() = home.dpf(6f)
+    private val gold = Color.rgb(246, 214, 140)
+    private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(80, 0, 0, 0) }
+    private fun tempX0() = pad + dayW + home.dpf(48f)
 
     override fun onMeasure(wSpec: Int, hSpec: Int) {
-        val w = tempX0() + slot * 2 + txt.measureText(slash) + home.dpf(6f)   // 오른쪽 여유는 그대로
-        val h = rowH * days.size + home.dpf(4f)
+        val w = tempX0() + slot * 2 + txt.measureText(slash) + home.dpf(6f) + pad
+        val h = rowH * days.size + home.dpf(4f) + pad * 2
         setMeasuredDimension(w.toInt(), h.toInt().coerceAtLeast(1))
     }
 
     override fun onDraw(c: Canvas) {
+        if (days.isEmpty()) return
+        c.drawRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), home.dpf(14f), home.dpf(14f), bg)
         val fm = txt.fontMetrics
+        val today = java.time.LocalDate.now().toString()
+        val x0 = pad + dayW
         days.forEachIndexed { i, d ->
-            val cy = rowH * i + rowH / 2f + home.dpf(2f)
-            draw(c, if (d.am >= 0) d.am else d.code, home.dpf(12f), cy)
-            draw(c, if (d.pm >= 0) d.pm else d.code, home.dpf(38f), cy)
+            val cy = pad + rowH * i + rowH / 2f + home.dpf(2f)
             val ty = cy - (fm.ascent + fm.descent) / 2f
+            val wd = try { java.time.LocalDate.parse(d.date).dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.KOREAN) } catch (_: Exception) { "" }
+            val isToday = d.date == today
+            val old = txt.color
+            if (isToday) txt.color = gold
+            c.drawText(wd, pad + (dayW - txt.measureText(wd)) / 2f, ty, txt)
+            txt.color = old
+            draw(c, if (d.am >= 0) d.am else d.code, x0 + home.dpf(12f), cy)
+            draw(c, if (d.pm >= 0) d.pm else d.code, x0 + home.dpf(38f), cy)
             val lo = "${Math.round(d.min)}°"; val hi = "${Math.round(d.max)}°"
             var x = tempX0()
             c.drawText(lo, x + slot - txt.measureText(lo), ty, txt)

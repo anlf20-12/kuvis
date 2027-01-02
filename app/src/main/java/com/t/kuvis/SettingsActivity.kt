@@ -580,6 +580,33 @@ class SettingsActivity : Activity() {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 21)
         }, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dp(8) })
         c.addView(row)
+        // 구글 시트 백업 — 휴대폰이 고장 나도 남게 (T 2027-01-02)
+        c.addView(txt("구글 시트 백업: 쿠비스 전체(메모·할 일·폴더·홈 배치·가계부 설정과 직접 넣은 내역)를 6시간마다 개인 '가계부' 시트에 저장해요. 가계부 ⚙의 '구글 시트 연결' 주소를 씀. " +
+            CloudBackup.last(this).ifBlank { "아직 안 함" }, 13f, C.dim).apply { setPadding(0, dp(16), 0, 0) })
+        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, 0) }
+        row2.addView(button("시트에 지금 백업", primary = true) {
+            Thread {
+                val msg = try { CloudBackup.backupNow(this) } catch (e: Exception) { "백업 실패: ${e.message}" }
+                runOnUiThread { android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show() }
+            }.start()
+        })
+        row2.addView(button("시트 백업에서 되살리기") {
+            AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setMessage("구글 시트에 저장된 백업으로 쿠비스 설정을 되살릴까요? 지금 것은 덮어써지고, 끝나면 쿠비스가 다시 켜져요.")
+                .setPositiveButton("되살리기") { _, _ ->
+                    Thread {
+                        val r = try { val (n, at) = CloudBackup.restore(this); null to "되살렸어요 ($at 백업, ${n}개)" } catch (e: Exception) { e to "되살리지 못했어요: ${e.message}" }
+                        runOnUiThread {
+                            android.widget.Toast.makeText(this, r.second, android.widget.Toast.LENGTH_LONG).show()
+                            if (r.first == null) window.decorView.postDelayed({
+                                val i = packageManager.getLaunchIntentForPackage(packageName)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                                if (i != null) startActivity(i); finishAffinity(); Runtime.getRuntime().exit(0)
+                            }, 1500)
+                        }
+                    }.start()
+                }.setNegativeButton("취소", null).show()
+        }, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dp(8) })
+        c.addView(row2)
         c.addView(button("다른 곳으로 보내기 (카톡·드라이브 등)") {
             startSafe(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
                 .putExtra(Intent.EXTRA_SUBJECT, "쿠비스 백업").putExtra(Intent.EXTRA_TEXT, Backup.exportJson(this)), "백업 보낼 곳"))

@@ -241,9 +241,17 @@ class MoneyActivity : Activity() {
             setOnClickListener {
                 val sheet = if (SheetSync.url(this@MoneyActivity).isBlank()) "구글 시트 연결 (DSM 통장장부)" else "구글 시트 연결 — 지금 보내기·주소 바꾸기"
                 AlertDialog.Builder(this@MoneyActivity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setItems(arrayOf("빠른 메모·자동 메모", sheet, "카카오 통장 잔액 맞추기", "지금 통장 내역 내려받기 (엑셀)")) { _, w ->
+                    .setItems(arrayOf("빠른 메모·자동 메모", sheet, "카카오 통장 잔액 맞추기", "지금 통장 내역 내려받기 (엑셀)", "구글 시트에서 내역 불러오기")) { _, w ->
                         when (w) {
                             0 -> manageMemos(); 1 -> sheetDialog(); 2 -> fixBalanceDialog()
+                            4 -> {
+                                Toast.makeText(this@MoneyActivity, "시트에서 불러오는 중…", Toast.LENGTH_SHORT).show()
+                                val have = allItems.map { it.optString("id") }.toSet()
+                                Thread {
+                                    val msg = try { val n = CloudBackup.importFromSheet(this@MoneyActivity, have); "${n}건 불러왔어요" } catch (e: Exception) { "불러오지 못했어요: ${e.message}" }
+                                    runOnUiThread { Toast.makeText(this@MoneyActivity, msg, Toast.LENGTH_LONG).show(); load() }
+                                }.start()
+                            }
                             else -> {
                                 val an = if (acct == "kb") MoneyBills.kbName(this@MoneyActivity) else MoneyBills.accounts(this@MoneyActivity).firstOrNull { it.optString("id") == acct }?.optString("name") ?: "통장"
                                 MoneyReport.exportDialog(this@MoneyActivity, items, an)

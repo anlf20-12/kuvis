@@ -169,24 +169,47 @@ class NewsPage(home: HomeActivity) : Page(home) {
                 refresh()
             }
             if (got.isEmpty()) return@Thread
-            // 사진은 하나씩 이어서 (받는 대로 화면 갱신)
+            // 사진: 4개씩 한꺼번에, 한 번 찾은 기사 주소·사진은 저장해 두고 다시 안 찾음 (T 2027-01-02 '더 빠르게')
+            val known = loadKnown()
+            for (n in got) known.optJSONObject(n.link)?.let { k -> n.image = k.optString("img"); k.optString("real").takeIf { it.isNotBlank() }?.let { n.link = it } }
+            ui.post { saveCache(); refresh() }
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
             for (n in got) {
-                try {
-                    val real = realUrl(n.link)
-                    if (real != null) {
-                        n.link = real
-                        val img = ogImage(real)
-                        if (img != null) { n.image = img; download(img, imageFile(n)!!) }
-                    }
-                } catch (_: Exception) {}
-                ui.post { saveCache(); refresh() }
+                if (n.image.isNotBlank() && imageFile(n)?.exists() == true) continue
+                pool.execute {
+                    val orig = n.link
+                    try {
+                        val real = realUrl(n.link)
+                        if (real != null) {
+                            n.link = real
+                            val img = ogImage(real)
+                            if (img != null) { n.image = img; download(img, imageFile(n)!!) }
+                        }
+                        synchronized(known) { known.put(orig, JSONObject().put("real", n.link).put("img", n.image)) }
+                    } catch (_: Exception) {}
+                    ui.post { saveCache(); refresh() }
+                }
             }
+            pool.shutdown()
+            try { pool.awaitTermination(90, java.util.concurrent.TimeUnit.SECONDS) } catch (_: Exception) {}
+            saveKnown(known)
         }.start()
+    }
+
+    private val knownFile = File(home.cacheDir, "news_known.json")
+    private fun loadKnown(): JSONObject = try { JSONObject(knownFile.readText()) } catch (_: Exception) { JSONObject() }
+    private fun saveKnown(o: JSONObject) {
+        try {
+            // 너무 커지지 않게 최근 60개만
+            val keys = o.keys().asSequence().toList()
+            if (keys.size > 60) keys.take(keys.size - 60).forEach { o.remove(it) }
+            knownFile.writeText(o.toString())
+        } catch (_: Exception) {}
     }
 
     private val UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
-    private fun get(url: String, post: String? = null, follow: Boolean = true): Pair<String, String> {
+    private fun get(url: String, post: String? = null, follow: Boolean = true, limit: Int = Int.MAX_VALUE): Pair<String, String> {
         var u = url; var hops = 0
         while (true) {
             val c = URL(u).openConnection() as HttpURLConnection
@@ -199,7 +222,13 @@ class NewsPage(home: HomeActivity) : Page(home) {
             }
             val code = c.responseCode
             if (follow && code in 300..399 && hops < 5) { u = URL(URL(u), c.getHeaderField("Location")).toString(); hops++; continue }
-            val body = (if (code < 400) c.inputStream else c.errorStream)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
+            val body = (if (code < 400) c.inputStream else c.errorStream)?.use { ins ->
+                if (limit == Int.MAX_VALUE) ins.readBytes().toString(Charsets.UTF_8) else {
+                    val buf = java.io.ByteArrayOutputStream(); val b = ByteArray(8192)
+                    while (buf.size() < limit) { val r = ins.read(b); if (r < 0) break; buf.write(b, 0, r) }
+                    buf.toByteArray().toString(Charsets.UTF_8)
+                }
+            } ?: ""
             return u to body
         }
     }
@@ -239,7 +268,7 @@ class NewsPage(home: HomeActivity) : Page(home) {
     }
 
     private fun ogImage(url: String): String? {
-        val (finalUrl, html) = get(url)
+        val (finalUrl, html) = get(url, limit = 96 * 1024)   // 사진 주소는 페이지 앞쪽에 있어서 앞부분만
         val m = Regex("<meta[^>]+(?:property|name)=[\"'](?:og:image|twitter:image)[\"'][^>]*content=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE).find(html)
             ?: Regex("<meta[^>]+content=[\"']([^\"']+)[\"'][^>]*(?:property|name)=[\"'](?:og:image|twitter:image)[\"']", RegexOption.IGNORE_CASE).find(html)
             ?: return null
